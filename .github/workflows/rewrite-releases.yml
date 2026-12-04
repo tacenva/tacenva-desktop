@@ -86,26 +86,6 @@ jobs:
                 });
             }
 
-            function categorize(commit) {
-              const match = commit.subject.match(
-                /^(feat|fix|refactor|perf|docs|test|build|ci|chore|style|revert)(?:\([^)]+\))?(!)?:\s*(.+)$/i
-              );
-
-              const isBreaking =
-                Boolean(match?.[2]) ||
-                /BREAKING[- ]CHANGE:/i.test(commit.body);
-
-              if (isBreaking) {
-                return 'Breaking Changes';
-              }
-
-              if (!match) {
-                return 'Other';
-              }
-
-              return categories[match[1].toLowerCase()] || 'Other';
-            }
-
             function formatReleaseNotes(commits) {
               const grouped = {};
 
@@ -116,8 +96,10 @@ jobs:
                   grouped[category] = [];
                 }
 
-                const message = commit.subject
-                  .replace(/^[a-z]+(?:\([^)]+\))?!?:\s*/i, '');
+                const message = commit.subject.replace(
+                  /^[a-z]+(?:\([^)]*\))?!?:\s*/i,
+                  ''
+                );
 
                 grouped[category].push(
                   `- ${message} ([${commit.sha.slice(0, 7)}](${repositoryUrl}/commit/${commit.sha}))`
@@ -168,14 +150,24 @@ jobs:
               try {
                 execFileSync(
                   'git',
-                  ['rev-parse', '--verify', '--end-of-options', `${currentTag}^{commit}`],
+                  [
+                    'rev-parse',
+                    '--verify',
+                    '--end-of-options',
+                    `${currentTag}^{commit}`,
+                  ],
                   { stdio: 'ignore' }
                 );
 
                 if (previousTag) {
                   execFileSync(
                     'git',
-                    ['rev-parse', '--verify', '--end-of-options', `${previousTag}^{commit}`],
+                    [
+                      'rev-parse',
+                      '--verify',
+                      '--end-of-options',
+                      `${previousTag}^{commit}`,
+                    ],
                     { stdio: 'ignore' }
                   );
                 }
