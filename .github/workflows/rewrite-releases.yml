@@ -28,7 +28,7 @@ jobs:
 
             const categories = {
               Features: ['feat', 'init'],
-              Fixes: ['fix', 'patch', 'rev'],
+              Fixes: ['fix', 'patch', 'rev', 'fixing'],
               Reverts: ['revert'],
               Maintenance: ['chore'],
             };
@@ -38,8 +38,9 @@ jobs:
               'Fixes',
               'Reverts',
               'Maintenance',
-              'Other',
             ];
+
+            const contributorCache = new Map();
 
             function categorize(commit) {
               const match = commit.subject.match(
@@ -47,7 +48,7 @@ jobs:
               );
 
               if (!match) {
-                return 'Other';
+                return null;
               }
 
               const prefix = match[1].toLowerCase();
@@ -55,7 +56,7 @@ jobs:
               return (
                 Object.entries(categories).find(([, prefixes]) =>
                   prefixes.includes(prefix)
-                )?.[0] || 'Other'
+                )?.[0] || null
               );
             }
 
@@ -66,7 +67,7 @@ jobs:
                   'log',
                   '--no-merges',
                   '--reverse',
-                  '--format=%H%x1f%s%x1f%b%x1e',
+                  '--format=%H%x1f%s%x1f%an%x1e',
                   range,
                 ],
                 { encoding: 'utf8' }
@@ -76,27 +77,72 @@ jobs:
                 .split('\x1e')
                 .filter(Boolean)
                 .map((entry) => {
-                  const [sha, subject, body] = entry.trim().split('\x1f');
+                  const [sha, subject, authorName] =
+                    entry.trim().split('\x1f');
 
                   return {
                     sha,
                     subject: subject || '',
-                    body: body || '',
+                    authorName: authorName || '',
                   };
                 });
             }
 
-            function formatReleaseNotes(commits) {
+            async function getContributor(commit) {
+              if (contributorCache.has(commit.sha)) {
+                return contributorCache.get(commit.sha);
+              }
+
+              try {
+                const { data } = await github.rest.repos.getCommit({
+                  owner,
+                  repo,
+                  ref: commit.sha,
+                });
+
+                const contributor = data.author
+                  ? {
+                      name: data.author.login,
+                      url: `https://github.com/${data.author.login}`,
+                      avatar: data.author.avatar_url,
+                    }
+                  : null;
+
+                contributorCache.set(commit.sha, contributor);
+
+                return contributor;
+              } catch (error) {
+                core.warning(
+                  `Could not identify contributor for ${commit.sha}: ${error.message}`
+                );
+
+                contributorCache.set(commit.sha, null);
+
+                return null;
+              }
+            }
+
+            async function formatReleaseNotes(commits, previousTag, currentTag) {
               const grouped = {};
+              const contributors = new Map();
 
               for (const commit of commits) {
+                const contributor = await getContributor(commit);
+
+                if (contributor && !contributors.has(contributor.name)) {
+                  contributors.set(contributor.name, contributor);
+                }
+
                 const category = categorize(commit);
+
+                if (!category) {
+                  continue;
+                }
 
                 const message = commit.subject
                   .replace(/^[a-z]+(?:\([^)]*\))?!?:\s*/i, '')
                   .trim();
 
-                // Skip empty commit messages.
                 if (!message || message === '()') {
                   continue;
                 }
@@ -120,12 +166,36 @@ jobs:
                   ].join('\n');
                 });
 
+              const contributorList = [...contributors.values()]
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((contributor) => {
+                  return `<div align="left" style="display:inline-block; margin:8px;">
+                    <a href="${contributor.url}">
+                      <img src="${contributor.avatar}&size=64" width="64" height="64" alt="${contributor.name}" />
+                      <br />
+                      <sub>${contributor.name}</sub>
+                    </a>
+                  </div>`;
+                });
+
+              const fullChangelogUrl = previousTag
+                ? `${repositoryUrl}/compare/${previousTag}...${currentTag}`
+                : `${repositoryUrl}/commits/${currentTag}`;
+
               return [
                 '## Changelog',
                 '',
                 sections.length
                   ? sections.join('\n\n')
-                  : 'No changes recorded for this release.',
+                  : 'No categorized changes recorded for this release.',
+                '',
+                '## Contributors',
+                '',
+                contributorList.length
+                  ? `<p align="left">${contributorList.join('')}</p>`
+                  : 'No identified contributors.',
+                '',
+                `**Full Changelog**: [${previousTag ? `${previousTag}...${currentTag}` : currentTag}](${fullChangelogUrl})`,
               ].join('\n');
             }
 
@@ -185,7 +255,12 @@ jobs:
                   : currentTag;
 
                 const commits = getCommits(range);
-                const body = formatReleaseNotes(commits);
+
+                const body = await formatReleaseNotes(
+                  commits,
+                  previousTag,
+                  currentTag
+                );
 
                 await github.rest.repos.updateRelease({
                   owner,

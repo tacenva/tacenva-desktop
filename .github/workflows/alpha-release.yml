@@ -1,4 +1,3 @@
-
 name: Alpha Release
 
 on:
@@ -20,6 +19,7 @@ jobs:
 
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      previous_tag: ${{ steps.version.outputs.previous_tag }}
 
     env:
       BASE_VERSION: "1.0.0"
@@ -55,7 +55,10 @@ jobs:
           NEW_TAG="${PREFIX}.${NEXT}"
 
           echo "tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
+          echo "previous_tag=$LAST_TAG" >> "$GITHUB_OUTPUT"
+
           echo "Next release: $NEW_TAG"
+          echo "Previous release: ${LAST_TAG:-none}"
 
   build:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}
@@ -112,6 +115,7 @@ jobs:
 
     env:
       NEW_TAG: ${{ needs.prepare.outputs.tag }}
+      PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
@@ -144,11 +148,254 @@ jobs:
           git push origin "$NEW_TAG"
 
       - name: Create GitHub Pre-release
-        run: |
-          gh release create "$NEW_TAG" dist/* \
-            --title "$NEW_TAG" \
-            --generate-notes \
-            --prerelease
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const repositoryUrl = `https://github.com/${owner}/${repo}`;
+
+            const currentTag = process.env.NEW_TAG;
+            const previousTag = process.env.PREVIOUS_TAG || null;
+
+            const categories = {
+              Features: ['feat', 'init'],
+              Fixes: ['fix', 'patch', 'rev', 'fixing'],
+              Reverts: ['revert'],
+              Maintenance: ['chore'],
+            };
+
+            const categoryOrder = [
+              'Features',
+              'Fixes',
+              'Reverts',
+              'Maintenance',
+            ];
+
+            const contributorCache = new Map();
+
+            function categorize(commit) {
+              const match = commit.subject.match(
+                /^([a-z]+)(?:\([^)]*\))?!?:\s*(.*)$/i
+              );
+
+              if (!match) {
+                return null;
+              }
+
+              const prefix = match[1].toLowerCase();
+
+              return (
+                Object.entries(categories).find(([, prefixes]) =>
+                  prefixes.includes(prefix)
+                )?.[0] || null
+              );
+            }
+
+            function getCommits(range) {
+              const output = execFileSync(
+                'git',
+                [
+                  'log',
+                  '--no-merges',
+                  '--reverse',
+                  '--format=%H%x1f%s%x1f%an%x1e',
+                  range,
+                ],
+                { encoding: 'utf8' }
+              );
+
+              return output
+                .split('\x1e')
+                .filter(Boolean)
+                .map((entry) => {
+                  const [sha, subject, authorName] =
+                    entry.trim().split('\x1f');
+
+                  return {
+                    sha,
+                    subject: subject || '',
+                    authorName: authorName || '',
+                  };
+                });
+            }
+
+            async function getContributor(commit) {
+              if (contributorCache.has(commit.sha)) {
+                return contributorCache.get(commit.sha);
+              }
+
+              try {
+                const { data } = await github.rest.repos.getCommit({
+                  owner,
+                  repo,
+                  ref: commit.sha,
+                });
+
+                const contributor = data.author
+                  ? {
+                      name: data.author.login,
+                      url: `https://github.com/${data.author.login}`,
+                      avatar: data.author.avatar_url,
+                    }
+                  : null;
+
+                contributorCache.set(commit.sha, contributor);
+
+                return contributor;
+              } catch (error) {
+                core.warning(
+                  `Could not identify contributor for ${commit.sha}: ${error.message}`
+                );
+
+                contributorCache.set(commit.sha, null);
+
+                return null;
+              }
+            }
+
+            async function formatReleaseNotes(commits) {
+              const grouped = {};
+              const contributors = new Map();
+
+              for (const commit of commits) {
+                const contributor = await getContributor(commit);
+
+                if (contributor && !contributors.has(contributor.name)) {
+                  contributors.set(contributor.name, contributor);
+                }
+
+                const category = categorize(commit);
+
+                if (!category) {
+                  continue;
+                }
+
+                const message = commit.subject
+                  .replace(/^[a-z]+(?:\([^)]*\))?!?:\s*/i, '')
+                  .trim();
+
+                if (!message || message === '()') {
+                  continue;
+                }
+
+                if (!grouped[category]) {
+                  grouped[category] = [];
+                }
+
+                grouped[category].push(
+                  `- ${message} ([${commit.sha.slice(0, 7)}](${repositoryUrl}/commit/${commit.sha}))`
+                );
+              }
+
+              const sections = categoryOrder
+                .filter((category) => grouped[category]?.length)
+                .map((category) => {
+                  return [
+                    `### ${category}`,
+                    '',
+                    ...grouped[category],
+                  ].join('\n');
+                });
+
+              const contributorList = [...contributors.values()]
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((contributor) => {
+                  return `<div align="left" style="display:inline-block; margin:8px;">
+                    <a href="${contributor.url}">
+                      <img src="${contributor.avatar}&size=64" width="64" height="64" alt="${contributor.name}" />
+                      <br />
+                      <sub>${contributor.name}</sub>
+                    </a>
+                  </div>`;
+                });
+
+              const fullChangelogUrl = previousTag
+                ? `${repositoryUrl}/compare/${previousTag}...${currentTag}`
+                : `${repositoryUrl}/commits/${currentTag}`;
+
+              return [
+                '## Changelog',
+                '',
+                sections.length
+                  ? sections.join('\n\n')
+                  : 'No categorized changes recorded for this release.',
+                '',
+                '## Contributors',
+                '',
+                contributorList.length
+                  ? `<p align="left">${contributorList.join('')}</p>`
+                  : 'No identified contributors.',
+                '',
+                `**Full Changelog**: [${previousTag ? `${previousTag}...${currentTag}` : currentTag}](${fullChangelogUrl})`,
+              ].join('\n');
+            }
+
+            core.info(`Generating release notes for ${currentTag}...`);
+
+            const range = previousTag
+              ? `${previousTag}..${currentTag}`
+              : currentTag;
+
+            const commits = getCommits(range);
+
+            core.info(`Found ${commits.length} commits.`);
+
+            const body = await formatReleaseNotes(commits);
+
+            const { data: release } =
+              await github.rest.repos.createRelease({
+                owner,
+                repo,
+                tag_name: currentTag,
+                name: currentTag,
+                target_commitish: 'alpha',
+                body,
+                draft: false,
+                prerelease: true,
+              });
+
+            core.info(`Created pre-release: ${release.html_url}`);
+
+            const assetDirectory = 'dist';
+
+            const assets = fs
+              .readdirSync(assetDirectory)
+              .filter((file) =>
+                fs.statSync(path.join(assetDirectory, file)).isFile()
+              )
+              .sort();
+
+            if (assets.length === 0) {
+              throw new Error('No release assets found in dist/.');
+            }
+
+            for (const asset of assets) {
+              const filePath = path.join(assetDirectory, asset);
+              const fileData = fs.readFileSync(filePath);
+              const fileSize = fs.statSync(filePath).size;
+
+              await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id: release.id,
+                name: asset,
+                data: fileData,
+                headers: {
+                  'content-type': 'application/octet-stream',
+                  'content-length': fileSize,
+                },
+              });
+
+              core.info(`Uploaded asset: ${asset}`);
+            }
+
+            core.info(`Uploaded ${assets.length} release assets.`);
 
       - name: Release Summary
         run: |
