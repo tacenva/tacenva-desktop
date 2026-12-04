@@ -27,13 +27,10 @@ jobs:
             const repositoryUrl = `https://github.com/${owner}/${repo}`;
 
             const categories = {
-              feat: 'Features',
-              init: 'Features',
-              fix: 'Fixes',
-              patch: 'Fixes',
-              rev: 'Fixes',
-              revert: 'Reverts',
-              chore: 'Maintenance',
+              Features: ['feat', 'init'],
+              Fixes: ['fix', 'patch', 'rev'],
+              Reverts: ['revert'],
+              Maintenance: ['chore'],
             };
 
             const categoryOrder = [
@@ -46,14 +43,20 @@ jobs:
 
             function categorize(commit) {
               const match = commit.subject.match(
-                /^(patch|rev|fix|feat|revert|chore|init)(?:\([^)]+\))?!?:\s*(.+)$/i
+                /^([a-z]+)(?:\([^)]*\))?!?:\s*(.*)$/i
               );
 
               if (!match) {
                 return 'Other';
               }
 
-              return categories[match[1].toLowerCase()] || 'Other';
+              const prefix = match[1].toLowerCase();
+
+              return (
+                Object.entries(categories).find(([, prefixes]) =>
+                  prefixes.includes(prefix)
+                )?.[0] || 'Other'
+              );
             }
 
             function getCommits(range) {
