@@ -116,9 +116,13 @@ jobs:
                   ].join('\n');
                 });
 
-              return sections.length
-                ? sections.join('\n\n')
-                : 'No commits found for this release.';
+              return [
+                '## Changelog',
+                '',
+                sections.length
+                  ? sections.join('\n\n')
+                  : 'No changes recorded for this release.',
+              ].join('\n');
             }
 
             const releases = await github.paginate(
