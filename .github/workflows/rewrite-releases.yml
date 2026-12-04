@@ -1,0 +1,204 @@
+name: Rewrite Release Notes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rewrite:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Rewrite all release notes
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const repositoryUrl = `https://github.com/${owner}/${repo}`;
+
+            const categories = {
+              feat: 'Features',
+              init: 'Features',
+              fix: 'Fixes',
+              patch: 'Fixes',
+              rev: 'Fixes',
+              revert: 'Reverts',
+              chore: 'Maintenance',
+            };
+
+            const categoryOrder = [
+              'Features',
+              'Fixes',
+              'Reverts',
+              'Maintenance',
+              'Other',
+            ];
+
+            function categorize(commit) {
+              const match = commit.subject.match(
+                /^(patch|rev|fix|feat|revert|chore|init)(?:\([^)]+\))?!?:\s*(.+)$/i
+              );
+
+              if (!match) {
+                return 'Other';
+              }
+
+              return categories[match[1].toLowerCase()] || 'Other';
+            }
+
+            function getCommits(range) {
+              const output = execFileSync(
+                'git',
+                [
+                  'log',
+                  '--no-merges',
+                  '--reverse',
+                  '--format=%H%x1f%s%x1f%b%x1e',
+                  range,
+                ],
+                { encoding: 'utf8' }
+              );
+
+              return output
+                .split('\x1e')
+                .filter(Boolean)
+                .map((entry) => {
+                  const [sha, subject, body] = entry.trim().split('\x1f');
+
+                  return {
+                    sha,
+                    subject: subject || '',
+                    body: body || '',
+                  };
+                });
+            }
+
+            function categorize(commit) {
+              const match = commit.subject.match(
+                /^(feat|fix|refactor|perf|docs|test|build|ci|chore|style|revert)(?:\([^)]+\))?(!)?:\s*(.+)$/i
+              );
+
+              const isBreaking =
+                Boolean(match?.[2]) ||
+                /BREAKING[- ]CHANGE:/i.test(commit.body);
+
+              if (isBreaking) {
+                return 'Breaking Changes';
+              }
+
+              if (!match) {
+                return 'Other';
+              }
+
+              return categories[match[1].toLowerCase()] || 'Other';
+            }
+
+            function formatReleaseNotes(commits) {
+              const grouped = {};
+
+              for (const commit of commits) {
+                const category = categorize(commit);
+
+                if (!grouped[category]) {
+                  grouped[category] = [];
+                }
+
+                const message = commit.subject
+                  .replace(/^[a-z]+(?:\([^)]+\))?!?:\s*/i, '');
+
+                grouped[category].push(
+                  `- ${message} ([${commit.sha.slice(0, 7)}](${repositoryUrl}/commit/${commit.sha}))`
+                );
+              }
+
+              const sections = categoryOrder
+                .filter((category) => grouped[category]?.length)
+                .map((category) => {
+                  return [
+                    `### ${category}`,
+                    '',
+                    ...grouped[category],
+                  ].join('\n');
+                });
+
+              return sections.length
+                ? sections.join('\n\n')
+                : 'No commits found for this release.';
+            }
+
+            const releases = await github.paginate(
+              github.rest.repos.listReleases,
+              {
+                owner,
+                repo,
+                per_page: 100,
+              }
+            );
+
+            const publishedReleases = releases
+              .filter((release) => !release.draft && release.published_at)
+              .sort((a, b) => {
+                return new Date(a.published_at) - new Date(b.published_at);
+              });
+
+            core.info(`Found ${publishedReleases.length} published releases.`);
+
+            for (let i = 0; i < publishedReleases.length; i++) {
+              const release = publishedReleases[i];
+              const previousRelease = publishedReleases[i - 1];
+
+              const currentTag = release.tag_name;
+              const previousTag = previousRelease?.tag_name;
+
+              core.info(`Processing ${release.name || currentTag}...`);
+
+              try {
+                execFileSync(
+                  'git',
+                  ['rev-parse', '--verify', '--end-of-options', `${currentTag}^{commit}`],
+                  { stdio: 'ignore' }
+                );
+
+                if (previousTag) {
+                  execFileSync(
+                    'git',
+                    ['rev-parse', '--verify', '--end-of-options', `${previousTag}^{commit}`],
+                    { stdio: 'ignore' }
+                  );
+                }
+
+                const range = previousTag
+                  ? `${previousTag}..${currentTag}`
+                  : currentTag;
+
+                const commits = getCommits(range);
+                const body = formatReleaseNotes(commits);
+
+                await github.rest.repos.updateRelease({
+                  owner,
+                  repo,
+                  release_id: release.id,
+                  body,
+                });
+
+                core.info(
+                  `Updated ${currentTag}: ${commits.length} commits processed.`
+                );
+              } catch (error) {
+                core.warning(
+                  `Failed to process ${currentTag}: ${error.message}`
+                );
+              }
+            }
+
+            core.info('Release notes rewriting completed.');
