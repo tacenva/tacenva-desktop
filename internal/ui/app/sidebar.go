@@ -183,7 +183,7 @@ func newSidebar(
 
 	vault = newNavItem(
 		menuVault,
-		"Vault",
+		"Password Vault",
 		theme.ListIcon(),
 		false,
 		func() {

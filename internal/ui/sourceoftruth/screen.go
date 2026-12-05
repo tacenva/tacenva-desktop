@@ -1,4 +1,3 @@
-
 package sourceoftruth
 
 import (
@@ -6,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -489,7 +489,31 @@ func New(
 		newButton,
 	)
 
+	helpButton := widget.NewButtonWithIcon(
+		"Help",
+		theme.HelpIcon(),
+		func() {
+			link, err := url.Parse(
+				"https://tacenva.github.io/tacenva-desktop/getting-started/",
+			)
+			if err != nil {
+				dialog.ShowError(err, window)
+				return
+			}
+
+			if err := fyne.CurrentApp().OpenURL(link); err != nil {
+				dialog.ShowError(err, window)
+			}
+		},
+	)
+
+	helpButtonContainer := container.NewGridWrap(
+		fyne.NewSize(90, 36),
+		helpButton,
+	)
+
 	actionsContent := container.NewHBox(
+		helpButtonContainer,
 		newButtonContainer,
 		layout.NewSpacer(),
 	)

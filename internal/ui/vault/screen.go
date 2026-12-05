@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"fyne.io/fyne/v2/canvas"
 
 	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
@@ -280,7 +281,6 @@ func New(
 			updateButton := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), nil)
 			deleteButton := widget.NewButtonWithIcon("", theme.DeleteIcon(), nil)
 
-			// Wrap HBox in NewVBox so update/delete buttons stay at a fixed natural height
 			actions := container.NewVBox(
 				container.NewHBox(
 					updateButton,
@@ -342,7 +342,6 @@ func New(
 				return
 			}
 
-			// Unwrap the outer VBox first, then grab the HBox inside it
 			actionsBox, ok := actionCell.Objects[0].(*fyne.Container)
 			if !ok || len(actionsBox.Objects) == 0 {
 				return
@@ -500,7 +499,61 @@ func New(
 		search,
 	)
 
-	vaultContent = container.NewBorder(toolbar, nil, nil, nil, entryList)
+	sectionTitle := canvas.NewText(
+		"Vault Collections",
+		theme.Color(theme.ColorNameForeground),
+	)
+	sectionTitle.TextSize = 20
+	sectionTitle.TextStyle.Bold = true
+
+	nameHeader := widget.NewLabelWithStyle(
+		"Name",
+		fyne.TextAlignLeading,
+		fyne.TextStyle{Bold: true},
+	)
+
+	updatedAtHeader := widget.NewLabelWithStyle(
+		"Last Updated",
+		fyne.TextAlignLeading,
+		fyne.TextStyle{Bold: true},
+	)
+
+	var listHeader fyne.CanvasObject
+
+	if isWriter {
+		listHeader = container.NewGridWithColumns(
+			3,
+			nameHeader,
+			updatedAtHeader,
+			widget.NewLabel(""),
+		)
+	} else {
+		listHeader = container.NewGridWithColumns(
+			2,
+			nameHeader,
+			updatedAtHeader,
+		)
+	}
+
+	sectionTitleContainer := container.NewPadded(sectionTitle)
+
+	vaultHeader := container.NewVBox(
+		sectionTitleContainer,
+		container.NewGridWrap(
+			fyne.NewSize(1, 8),
+			widget.NewLabel(""),
+		),
+		toolbar,
+		listHeader,
+	)
+
+	vaultContent = container.NewBorder(
+		vaultHeader,
+		nil,
+		nil,
+		nil,
+		entryList,
+	)
 
 	entryList.OnSelected = func(id widget.ListItemID) {
 		if id < 0 || id >= len(filteredVaults) {
@@ -527,7 +580,6 @@ func New(
 				content.Objects = []fyne.CanvasObject{vaultContent}
 				content.Refresh()
 			},
-
 			vaultService,
 			isWriter,
 		)
@@ -707,7 +759,6 @@ func showForm(
 				}
 
 				groups = updatedGroups
-				// debug.LogJSON("updated groups", updatedGroups)
 				updateGroupList(searchEntry.Text)
 			})
 		}()

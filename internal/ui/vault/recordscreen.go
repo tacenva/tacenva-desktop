@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"fyne.io/fyne/v2/canvas"
 
 	"github.com/tacenva/tacenva-core/util/credential"
 	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
@@ -324,7 +325,6 @@ func NewRecordScreen(
 				nil,
 			)
 
-			// 1. Changed NewPadded -> NewVBox so copyButton stays fixed height
 			passwordCell := container.NewBorder(
 				nil, nil, nil, container.NewVBox(copyButton), password,
 			)
@@ -371,7 +371,6 @@ func NewRecordScreen(
 				nil,
 			)
 
-			// 2. Changed NewPadded -> NewVBox so update/delete buttons stay fixed height
 			actions := container.NewVBox(
 				container.NewHBox(
 					updateButton,
@@ -495,7 +494,6 @@ func NewRecordScreen(
 					return
 				}
 
-				// 3. Unwrap the outer VBox first, then grab the HBox inside it!
 				actionsBox, ok := actionCell.Objects[0].(*fyne.Container)
 				if !ok || len(actionsBox.Objects) == 0 {
 					return
@@ -532,7 +530,7 @@ func NewRecordScreen(
 			}
 
 			if record.RenewalPeriod <= 0 || record.LastRenewedAt.IsZero() {
-				renewalDate.SetText("-")
+				renewalDate.SetText("Disabled")
 				renewalDate.Importance = widget.LowImportance
 				renewalDateIcon.SetResource(nil)
 			} else {
@@ -691,8 +689,85 @@ func NewRecordScreen(
 		search,
 	)
 
-	recordContent = container.NewBorder(
+	sectionTitle := canvas.NewText(
+		"Vault Records",
+		theme.Color(theme.ColorNameForeground),
+	)
+	sectionTitle.TextSize = 20
+	sectionTitle.TextStyle.Bold = true
+
+	identifierHeader := widget.NewLabelWithStyle(
+		"Identifier",
+		fyne.TextAlignLeading,
+		fyne.TextStyle{Bold: true},
+	)
+
+	endpointHeader := widget.NewLabelWithStyle(
+		"Endpoint",
+		fyne.TextAlignLeading,
+		fyne.TextStyle{Bold: true},
+	)
+
+	passwordHeader := widget.NewLabelWithStyle(
+		"Password",
+		fyne.TextAlignLeading,
+		fyne.TextStyle{Bold: true},
+	)
+
+	renewalHeader := widget.NewLabelWithStyle(
+		"Next Renewal",
+		fyne.TextAlignLeading,
+		fyne.TextStyle{Bold: true},
+	)
+
+	listHeader := container.NewGridWithColumns(
+		4,
+		identifierHeader,
+		endpointHeader,
+		passwordHeader,
+		renewalHeader,
+	)
+
+	listHeaderInfo := container.NewGridWithColumns(
+		4,
+		identifierHeader,
+		endpointHeader,
+		passwordHeader,
+		renewalHeader,
+	)
+
+	if isWriter {
+		actionsHeader := widget.NewLabelWithStyle(
+			"Actions",
+			fyne.TextAlignLeading,
+			fyne.TextStyle{Bold: true},
+		)
+
+		listHeader = container.NewBorder(
+			nil,
+			nil,
+			nil,
+			actionsHeader,
+			listHeaderInfo,
+		)
+	} else {
+		listHeader = listHeaderInfo
+	}
+
+	sectionTitleContainer := container.NewPadded(sectionTitle)
+
+	recordHeader := container.NewVBox(
+		sectionTitleContainer,
+		container.NewGridWrap(
+			fyne.NewSize(1, 8),
+			widget.NewLabel(""),
+		),
 		toolbar,
+		listHeader,
+	)
+
+	recordContent = container.NewBorder(
+		recordHeader,
 		nil,
 		nil,
 		nil,
