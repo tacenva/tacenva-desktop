@@ -540,12 +540,18 @@ func New(
 			settingScreen := setting.New(
 				window,
 				version,
-				func(currentPassword, newPassword string) error {
-					return sotService.ChangePassword(
-						currentPassword,
-						newPassword,
-					)
+				sotService.ChangePassword,
+
+				func() (string, int, error) {
+					cfg, err := sotService.GetServerConfig()
+					if err != nil {
+						return "", 0, err
+					}
+
+					return cfg.Hostname, cfg.Port, nil
 				},
+
+				sotService.UpdateServerConfig,
 			)
 
 			backButton := widget.NewButtonWithIcon(
