@@ -161,6 +161,8 @@ func New(
 	}
 
 	showBackup := func() {
+		backupScreen.Build()
+
 		mainContent.Objects = []fyne.CanvasObject{
 			backupScreen.Content,
 		}

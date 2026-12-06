@@ -29,6 +29,8 @@ type Screen struct {
 	service *backuptacenva.Service
 	window  fyne.Window
 
+	initialized bool
+
 	statusLabel    *widget.Label
 	statusIcon     *widget.Icon
 	checkpointList *widget.List
@@ -71,9 +73,17 @@ func New(
 		coreBackupService,
 	)
 
-	screen.build()
-
 	return screen
+}
+
+// Build initializes the backup screen on its first visit.
+func (s *Screen) Build() {
+	if s.initialized {
+		return
+	}
+
+	s.initialized = true
+	s.build()
 }
 
 func (s *Screen) build() {
