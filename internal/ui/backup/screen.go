@@ -37,9 +37,10 @@ type Screen struct {
 	startDate *widget.Entry
 	endDate   *widget.Entry
 
-	startButton    *widget.Button
-	backupActivity *widget.Activity
-	listActivity   *widget.Activity
+	startButton         *widget.Button
+	cancelRestoreButton *widget.Button
+	backupActivity      *widget.Activity
+	listActivity        *widget.Activity
 
 	loadingOverlay  *fyne.Container
 	loadingLabel    *widget.Label
@@ -49,7 +50,8 @@ type Screen struct {
 	listRequest uint64
 	deleting    map[string]bool
 
-	pollCancel context.CancelFunc
+	pollCancel     context.CancelFunc
+	restorePending bool
 }
 
 func New(
@@ -174,6 +176,13 @@ func (s *Screen) build() {
 		s.runBackup,
 	)
 
+	s.cancelRestoreButton = widget.NewButtonWithIcon(
+		"Cancel Restore",
+		theme.CancelIcon(),
+		s.cancelRestore,
+	)
+	s.cancelRestoreButton.Hide()
+
 	s.startDate = widget.NewEntry()
 	s.startDate.SetPlaceHolder("Start date (YYYY-MM-DD)")
 
@@ -267,6 +276,7 @@ func (s *Screen) build() {
 	startAction := container.NewHBox(
 		s.startButton,
 		s.backupActivity,
+		s.cancelRestoreButton,
 		layout.NewSpacer(),
 	)
 
@@ -345,7 +355,7 @@ func (s *Screen) setStatus(status string) {
 	normalized := strings.ToLower(status)
 
 	switch {
-	case s.isBackupActive(status):
+	case s.isOperationActive(status):
 		s.statusIcon.SetResource(theme.WarningIcon())
 
 	case strings.Contains(normalized, "fail"),
@@ -355,7 +365,9 @@ func (s *Screen) setStatus(status string) {
 
 	case strings.Contains(normalized, "finish"),
 		strings.Contains(normalized, "complete"),
-		strings.Contains(normalized, "success"):
+		strings.Contains(normalized, "success"),
+		strings.Contains(normalized, "restored"),
+		strings.Contains(normalized, "cancelled"):
 		s.statusIcon.SetResource(theme.ConfirmIcon())
 
 	default:
@@ -440,10 +452,14 @@ func (s *Screen) updateCheckpointCell(
 		checkpoint.CreatedAt.Local().Format("02 Jan 2006 15:04"),
 	)
 
-	if s.isCheckpointActive(checkpoint.Status) ||
-		s.deleting[checkpoint.CheckpointName] {
+	active := s.isCheckpointActive(checkpoint.Status)
+	deleting := s.deleting[checkpoint.CheckpointName]
+
+	if active || deleting || s.restorePending {
+		restoreButton.Disable()
 		deleteButton.Disable()
 	} else {
+		restoreButton.Enable()
 		deleteButton.Enable()
 	}
 
@@ -459,6 +475,10 @@ func (s *Screen) updateCheckpointCell(
 }
 
 func (s *Screen) runBackup() {
+	if s.restorePending {
+		return
+	}
+
 	s.startButton.Disable()
 	s.backupActivity.Show()
 	s.backupActivity.Start()
@@ -482,13 +502,122 @@ func (s *Screen) runBackup() {
 				return
 			}
 
-			s.setStatus("Backup status: running")
+			s.setStatus("Operation status: running")
 			s.showBackupLoading("Creating backup...")
 
 			s.loadCurrentCheckpoints()
 			s.startStatusPolling()
 		})
 	}()
+}
+
+func (s *Screen) runRestore(checkpointName string) {
+	if s.restorePending {
+		return
+	}
+
+	s.startButton.Disable()
+
+	s.setStatus("Preparing restore...")
+	s.showBackupLoading("Preparing restore...")
+
+	go func() {
+		err := s.service.RunRestore(checkpointName)
+
+		fyne.Do(func() {
+			if err != nil {
+				s.hideBackupLoading()
+				s.startButton.Enable()
+
+				s.setStatus("Restore preparation failed")
+				dialog.ShowError(
+					fmt.Errorf(
+						"failed to prepare restore: %w",
+						err,
+					),
+					s.window,
+				)
+				return
+			}
+
+			s.restorePending = true
+			s.hideBackupLoading()
+
+			s.startButton.Disable()
+			s.cancelRestoreButton.Enable()
+			s.cancelRestoreButton.Show()
+
+			s.checkpointList.Refresh()
+
+			s.setStatus("Restore pending restart")
+
+			dialog.ShowInformation(
+				"Restore Prepared",
+				"Restore has been prepared successfully.\n\n"+
+					"Close and restart Tacenva to apply the selected checkpoint.",
+				s.window,
+			)
+		})
+	}()
+}
+
+func (s *Screen) cancelRestore() {
+	if !s.restorePending {
+		return
+	}
+
+	dialog.ShowConfirm(
+		"Cancel Restore",
+		"Cancel the pending restore? The current data will remain unchanged.",
+		func(confirm bool) {
+			if !confirm {
+				return
+			}
+
+			s.cancelRestoreButton.Disable()
+			s.startButton.Disable()
+
+			s.showBackupLoading("Cancelling restore...")
+
+			go func() {
+				err := s.service.CancelRestore()
+
+				fyne.Do(func() {
+					s.hideBackupLoading()
+
+					if err != nil {
+						s.cancelRestoreButton.Enable()
+						s.startButton.Disable()
+
+						dialog.ShowError(
+							fmt.Errorf(
+								"failed to cancel restore: %w",
+								err,
+							),
+							s.window,
+						)
+						return
+					}
+
+					s.restorePending = false
+
+					s.cancelRestoreButton.Hide()
+					s.startButton.Enable()
+
+					s.setStatus("Restore cancelled")
+
+					s.loadCurrentCheckpoints()
+
+					dialog.ShowInformation(
+						"Restore Cancelled",
+						"The pending restore has been cancelled successfully.",
+						s.window,
+					)
+				})
+			}()
+		},
+		s.window,
+	)
 }
 
 func (s *Screen) filterCheckpoints() {
@@ -543,17 +672,17 @@ func (s *Screen) reload() {
 
 		fyne.Do(func() {
 			if err != nil {
-				s.setStatus("Backup status: Unknown")
+				s.setStatus("Operation status: Unknown")
 				dialog.ShowError(err, s.window)
 				return
 			}
 
 			s.setStatus(
-				fmt.Sprintf("Backup status: %s", status),
+				fmt.Sprintf("Operation status: %s", status),
 			)
 
-			if s.isBackupActive(status) {
-				s.showBackupLoading("Backup is currently running...")
+			if s.isOperationActive(status) {
+				s.showBackupLoading("An operation is currently running...")
 				s.startStatusPolling()
 			} else {
 				s.hideBackupLoading()
@@ -606,7 +735,7 @@ func (s *Screen) startStatusPolling() {
 
 						s.setStatus(
 							fmt.Sprintf(
-								"Unable to check backup status: %v",
+								"Unable to check operation status: %v",
 								err,
 							),
 						)
@@ -615,7 +744,7 @@ func (s *Screen) startStatusPolling() {
 					continue
 				}
 
-				finished := !s.isBackupActive(status)
+				finished := !s.isOperationActive(status)
 
 				fyne.Do(func() {
 					if ctx.Err() != nil {
@@ -623,7 +752,7 @@ func (s *Screen) startStatusPolling() {
 					}
 
 					s.setStatus(
-						fmt.Sprintf("Backup status: %s", status),
+						fmt.Sprintf("Operation status: %s", status),
 					)
 
 					if finished {
@@ -649,14 +778,16 @@ func (s *Screen) stopStatusPolling() {
 	}
 }
 
-func (s *Screen) isBackupActive(status string) bool {
+func (s *Screen) isOperationActive(status string) bool {
 	return status == entity.StatusPrepare ||
-		status == entity.StatusRunning
+		status == entity.StatusRunning ||
+		status == entity.StatusRestoring
 }
 
 func (s *Screen) isCheckpointActive(status string) bool {
 	return status == entity.StatusPrepare ||
-		status == entity.StatusRunning
+		status == entity.StatusRunning ||
+		status == entity.StatusRestoring
 }
 
 func (s *Screen) loadCheckpoints(
@@ -705,14 +836,32 @@ func (s *Screen) loadCheckpoints(
 }
 
 func (s *Screen) restoreCheckpoint(checkpointName string) {
-	dialog.ShowInformation(
-		"Restore",
-		fmt.Sprintf("Restore checkpoint: %s", checkpointName),
+	if s.restorePending {
+		return
+	}
+
+	dialog.ShowConfirm(
+		"Restore Checkpoint",
+		fmt.Sprintf(
+			"Restore checkpoint \"%s\"? Current data will be replaced.",
+			checkpointName,
+		),
+		func(confirm bool) {
+			if !confirm {
+				return
+			}
+
+			s.runRestore(checkpointName)
+		},
 		s.window,
 	)
 }
 
 func (s *Screen) deleteCheckpoint(checkpointName string) {
+	if s.restorePending {
+		return
+	}
+
 	if s.deleting[checkpointName] {
 		return
 	}
@@ -835,7 +984,7 @@ func showDatePicker(
 						selectedMonth.Month(),
 						selectedDay,
 						0, 0, 0, 0,
-						time.UTC,
+						time.Local,
 					)
 
 					dateDialog.Hide()
