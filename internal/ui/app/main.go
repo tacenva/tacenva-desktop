@@ -14,6 +14,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/tacenva/tacenva-desktop/internal/ui/accesscontrol"
+	backupUI "github.com/tacenva/tacenva-desktop/internal/ui/backup"
 	"github.com/tacenva/tacenva-desktop/internal/ui/vault"
 	"github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/health"
@@ -22,15 +23,18 @@ import (
 )
 
 type Screen struct {
-	Content           fyne.CanvasObject
-	vaultScreen       *vault.Screen
+	Content fyne.CanvasObject
+
+	vaultScreen         *vault.Screen
+	backupScreen        *backupUI.Screen
+	accessControlScreen *accesscontrol.Screen
+
 	statusCircle      *canvas.Circle
 	statusLabel       *widget.Label
+	backupItem        *navItem
 	accessControlItem *navItem
 
-	accessControlScreen *accesscontrol.Screen
-	isAdmin             bool
-
+	isAdmin bool
 	Context *app.Context
 
 	cancelReachability stdcontext.CancelFunc
@@ -40,7 +44,6 @@ func New(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
-	version string,
 	masterKey string,
 	coreService *coreApp.Services,
 	sotService *sourceoftruth.Service,
@@ -61,7 +64,6 @@ func New(
 		)
 
 		// Complete the initial health check before creating the vault screen.
-		// vault.New() immediately starts the initial vault list request.
 		healthService.CheckReachabilityContext(watcherContext)
 	}
 
@@ -72,6 +74,13 @@ func New(
 		masterKey,
 		coreService,
 		sotService,
+	)
+
+	backupScreen := backupUI.New(
+		window,
+		appDeps,
+		context,
+		coreService.Backup,
 	)
 
 	isAdmin := context.SelectedSot.Auth.Level.AllowsAdmin()
@@ -151,6 +160,15 @@ func New(
 		mainContent.Refresh()
 	}
 
+	showBackup := func() {
+		backupScreen.Build()
+
+		mainContent.Objects = []fyne.CanvasObject{
+			backupScreen.Content,
+		}
+		mainContent.Refresh()
+	}
+
 	showAccessControl := func() {
 		if !isAdmin {
 			return
@@ -174,11 +192,13 @@ func New(
 	}
 
 	var sidebar fyne.CanvasObject
+	var backupItem *navItem
 	var accessControlItem *navItem
 
 	if isAdmin {
-		sidebar, accessControlItem = newSidebar(
+		sidebar, backupItem, accessControlItem = newSidebar(
 			showVault,
+			showBackup,
 			showAccessControl,
 			func() {
 				if !healthService.IsReachable() {
@@ -190,8 +210,9 @@ func New(
 			},
 		)
 	} else {
-		sidebar, accessControlItem = newSidebar(
+		sidebar, backupItem, accessControlItem = newSidebar(
 			showVault,
+			showBackup,
 			nil,
 			nil,
 		)
@@ -228,16 +249,19 @@ func New(
 	)
 
 	screen = &Screen{
-		Content:           content,
-		vaultScreen:       vaultScreen,
+		Content:             content,
+		vaultScreen:         vaultScreen,
+		backupScreen:        backupScreen,
+		accessControlScreen: acScreen,
+
 		statusCircle:      statusCircle,
 		statusLabel:       statusLabel,
+		backupItem:        backupItem,
 		accessControlItem: accessControlItem,
 
-		accessControlScreen: acScreen,
-		isAdmin:             isAdmin,
+		isAdmin: isAdmin,
+		Context: context,
 
-		Context:            context,
 		cancelReachability: cancelWatcher,
 	}
 
@@ -271,8 +295,6 @@ func New(
 // Stop cancels the reachability watcher when the node screen is closed.
 func (s *Screen) Stop() {
 	if s.cancelReachability != nil {
-		// log.Println("[REACHABILITY] stopping watcher")
-
 		s.cancelReachability()
 		s.cancelReachability = nil
 	}
@@ -331,10 +353,6 @@ func (s *Screen) watchReachability(
 	ctx stdcontext.Context,
 	healthService *health.Service,
 ) {
-	// defer log.Println("[REACHABILITY] watcher stopped")
-
-	// log.Println("[REACHABILITY] watcher started")
-
 	failures := 0
 	wasReachable := healthService.IsReachable()
 

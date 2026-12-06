@@ -1,20 +1,16 @@
 package sourceoftruth
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"strings"
 	"time"
-	"unicode"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
-	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -22,6 +18,8 @@ import (
 	"github.com/tacenva/tacenva-core/config"
 	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-core/util/keyring"
+	"github.com/tacenva/tacenva-desktop/internal/ui/app"
+	"github.com/tacenva/tacenva-desktop/internal/ui/configfile"
 	"github.com/tacenva/tacenva-desktop/internal/ui/discovery"
 	"github.com/tacenva/tacenva-desktop/internal/ui/setting"
 	"github.com/tacenva/tacenva-services/api"
@@ -29,8 +27,6 @@ import (
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
 	"github.com/tacenva/tacenva-services/entity"
 	tacpassapp "github.com/tacenva/tacpass-core/app"
-
-	uiapp "github.com/tacenva/tacenva-desktop/internal/ui/app"
 )
 
 type OpenNodeFunc func(
@@ -50,11 +46,6 @@ type Screen struct {
 	discoveryState   *discovery.State
 	discoveryStatus  *widget.Label
 	discoveryLoading *widget.ProgressBarInfinite
-}
-
-type sourceOfTruthFile struct {
-	Address   string `json:"address"`
-	SecretKey string `json:"secret_key"`
 }
 
 func New(
@@ -232,13 +223,12 @@ func New(
 			coreServices.Vault.Sot.SetConfig(vaultDir)
 		}
 
-		var nodeScreen *uiapp.Screen
+		var nodeScreen *app.Screen
 
-		nodeScreen = uiapp.New(
+		nodeScreen = app.New(
 			window,
 			appDeps,
 			nodeContext,
-			version,
 			masterKey,
 			coreServices,
 			sotService,
@@ -383,14 +373,15 @@ func New(
 				showForm(
 					window,
 					&selected,
-					func(updatedSot *entity.SourceOfTruth, _ keyring.KeyPair) {
+					func(updatedSot *entity.SourceOfTruth, _ keyring.KeyPair) error {
 						if err := sotService.Update(updatedSot); err != nil {
-							dialog.ShowError(err, window)
-							return
+							return err
 						}
 
-						reload()
+						fyne.Do(reload)
+						return nil
 					},
+					appDeps.Config.Server,
 				)
 			}
 
@@ -449,7 +440,7 @@ func New(
 			showForm(
 				window,
 				nil,
-				func(newSot *entity.SourceOfTruth, keyPair keyring.KeyPair) {
+				func(newSot *entity.SourceOfTruth, keyPair keyring.KeyPair) error {
 					_, err := sotService.Create(
 						newSot.SotIdentity,
 						newSot.Address,
@@ -457,12 +448,13 @@ func New(
 						newSot.SyncMode,
 					)
 					if err != nil {
-						dialog.ShowError(err, window)
-						return
+						return err
 					}
 
-					reload()
+					fyne.Do(reload)
+					return nil
 				},
+				appDeps.Config.Server,
 			)
 		},
 	)
@@ -806,7 +798,8 @@ func New(
 func showForm(
 	window fyne.Window,
 	selectedSot *entity.SourceOfTruth,
-	onSave func(sot *entity.SourceOfTruth, keyPair keyring.KeyPair),
+	onSave func(sot *entity.SourceOfTruth, keyPair keyring.KeyPair) error,
+	server config.ServerConfig,
 ) {
 	isEdit := selectedSot != nil
 
@@ -883,13 +876,24 @@ func showForm(
 
 	var formDialog dialog.Dialog
 
+	loading := widget.NewProgressBarInfinite()
+	loading.Hide()
+
+	loadingLabel := widget.NewLabel("Saving Source of Truth...")
+	loadingLabel.Hide()
+
+	loadingContainer := container.NewVBox(
+		loading,
+		container.NewCenter(loadingLabel),
+	)
+
 	loadButton := widget.NewButtonWithIcon(
 		"Load from File",
 		theme.FolderOpenIcon(),
 		func() {
-			showLoadFromFile(
+			configfile.ShowLoadSourceOfTruth(
 				window,
-				func(fileData sourceOfTruthFile) {
+				func(fileData configfile.SourceOfTruthFile) {
 					addressEntry.SetText(fileData.Address)
 					secretKeyEntry.SetText(fileData.SecretKey)
 				},
@@ -918,13 +922,14 @@ func showForm(
 				return
 			}
 
-			saveSourceOfTruthFile(
+			configfile.ShowSaveSourceOfTruth(
 				window,
-				sourceOfTruthFile{
+				configfile.SourceOfTruthFile{
 					Address:   address,
 					SecretKey: secretKey,
 				},
 				identityEntry.Text,
+				server,
 			)
 		},
 	)
@@ -943,12 +948,18 @@ func showForm(
 		formDialog.Hide()
 	})
 
-	saveButton := widget.NewButton("Save", func() {
+	saveButton := widget.NewButton("Save", nil)
+
+	saveButton.OnTapped = func() {
 		address := strings.TrimSpace(addressEntry.Text)
 		secretKey := strings.TrimSpace(secretKeyEntry.Text)
 
 		if address == "" {
-			dialog.ShowError(errors.New("Address is required"), window)
+			dialog.ShowInformation(
+				"Invalid Input",
+				"Address is required.",
+				window,
+			)
 			return
 		}
 
@@ -974,12 +985,69 @@ func showForm(
 		sot.Address = address
 		sot.SyncMode = entity.SyncMode(syncModeSelect.Selected)
 
-		if onSave != nil {
-			onSave(&sot, *keyPair)
+		if onSave == nil {
+			formDialog.Hide()
+			return
 		}
 
-		formDialog.Hide()
-	})
+		saveButton.Disable()
+		cancelButton.Disable()
+		loadButton.Disable()
+		saveToFileButton.Disable()
+
+		identityEntry.Disable()
+		addressEntry.Disable()
+		secretKeyEntry.Disable()
+		syncModeSelect.Disable()
+
+		loading.Show()
+		loadingLabel.Show()
+		loading.Start()
+
+		sotToSave := sot
+		keyPairToSave := *keyPair
+
+		go func() {
+			err := onSave(&sotToSave, keyPairToSave)
+
+			fyne.Do(func() {
+				loading.Stop()
+				loading.Hide()
+				loadingLabel.Hide()
+
+				if err != nil {
+					saveButton.Enable()
+					cancelButton.Enable()
+					loadButton.Enable()
+
+					if isEdit {
+						saveToFileButton.Enable()
+					}
+
+					identityEntry.Enable()
+					addressEntry.Enable()
+					secretKeyEntry.Enable()
+					syncModeSelect.Enable()
+
+					dialog.ShowError(err, window)
+					return
+				}
+
+				formDialog.Hide()
+
+				message := "Source of Truth created successfully."
+				if isEdit {
+					message = "Source of Truth updated successfully."
+				}
+
+				dialog.ShowInformation(
+					"Success",
+					message,
+					window,
+				)
+			})
+		}()
+	}
 
 	formActions := container.NewHBox(
 		layout.NewSpacer(),
@@ -991,6 +1059,7 @@ func showForm(
 	formContent := container.NewVBox(
 		fileActions,
 		formContainer,
+		loadingContainer,
 		formActions,
 	)
 
@@ -1002,160 +1071,6 @@ func showForm(
 
 	formDialog.Resize(fyne.NewSize(700, 520))
 	formDialog.Show()
-}
-
-func showLoadFromFile(
-	window fyne.Window,
-	onLoad func(sourceOfTruthFile),
-) {
-	fileDialog := dialog.NewFileOpen(
-		func(reader fyne.URIReadCloser, err error) {
-			if err != nil {
-				dialog.ShowError(err, window)
-				return
-			}
-
-			if reader == nil {
-				return
-			}
-			defer reader.Close()
-
-			data, err := io.ReadAll(reader)
-			if err != nil {
-				dialog.ShowError(err, window)
-				return
-			}
-
-			var fileData sourceOfTruthFile
-
-			if err := json.Unmarshal(data, &fileData); err != nil {
-				dialog.ShowError(
-					fmt.Errorf("Invalid Source of Truth file: %w", err),
-					window,
-				)
-				return
-			}
-
-			if strings.TrimSpace(fileData.Address) == "" {
-				dialog.ShowError(
-					errors.New("Address is missing from the file"),
-					window,
-				)
-				return
-			}
-
-			if strings.TrimSpace(fileData.SecretKey) == "" {
-				dialog.ShowError(
-					errors.New("Secret key is missing from the file"),
-					window,
-				)
-				return
-			}
-
-			if _, err := keyring.FromEncodedKey(fileData.SecretKey); err != nil {
-				dialog.ShowError(
-					fmt.Errorf("Invalid secret key: %w", err),
-					window,
-				)
-				return
-			}
-
-			onLoad(fileData)
-		},
-		window,
-	)
-
-	fileDialog.SetFilter(
-		storage.NewExtensionFileFilter([]string{".json"}),
-	)
-
-	fileDialog.Show()
-}
-
-func saveSourceOfTruthFile(
-	window fyne.Window,
-	fileData sourceOfTruthFile,
-	identity string,
-) {
-	data, err := json.MarshalIndent(
-		fileData,
-		"",
-		"  ",
-	)
-	if err != nil {
-		dialog.ShowError(err, window)
-		return
-	}
-
-	timestamp := time.Now().Format("20060102_150405")
-	safeIdentity := sanitizeFilename(identity)
-
-	filename := fmt.Sprintf(
-		"source-of-truth_%s_%s.json",
-		safeIdentity,
-		timestamp,
-	)
-
-	fileDialog := dialog.NewFileSave(
-		func(writer fyne.URIWriteCloser, err error) {
-			if err != nil {
-				dialog.ShowError(err, window)
-				return
-			}
-
-			if writer == nil {
-				return
-			}
-			defer writer.Close()
-
-			if _, err := writer.Write(data); err != nil {
-				dialog.ShowError(err, window)
-				return
-			}
-
-			dialog.ShowInformation(
-				"Saved",
-				"Source of Truth configuration saved successfully.",
-				window,
-			)
-		},
-		window,
-	)
-
-	fileDialog.SetFileName(filename)
-	fileDialog.SetFilter(
-		storage.NewExtensionFileFilter([]string{".json"}),
-	)
-
-	fileDialog.Show()
-}
-
-func sanitizeFilename(value string) string {
-	value = strings.TrimSpace(value)
-
-	var builder strings.Builder
-	lastWasSeparator := false
-
-	for _, r := range value {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
-			builder.WriteRune(r)
-			lastWasSeparator = false
-			continue
-		}
-
-		if !lastWasSeparator {
-			builder.WriteByte('-')
-			lastWasSeparator = true
-		}
-	}
-
-	result := strings.Trim(builder.String(), "-_")
-
-	if result == "" {
-		return "node"
-	}
-
-	return result
 }
 
 func showDeleteConfirm(

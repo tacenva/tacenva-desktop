@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	"fyne.io/fyne/v2/canvas"
 
 	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
@@ -58,6 +58,7 @@ func New(
 
 	var entryList *widget.List
 	var syncButton *widget.Button
+	var forceResyncButton *widget.Button
 	var reloadButton *widget.Button
 	var newEntryButton *widget.Button
 	var vaultContent fyne.CanvasObject
@@ -101,6 +102,14 @@ func New(
 				syncButton.Enable()
 			} else {
 				syncButton.Disable()
+			}
+		}
+
+		if forceResyncButton != nil {
+			if actionsEnabled {
+				forceResyncButton.Enable()
+			} else {
+				forceResyncButton.Disable()
 			}
 		}
 
@@ -218,6 +227,63 @@ func New(
 						reload()
 					},
 				)
+			},
+		)
+
+		forceResyncButton = widget.NewButtonWithIcon(
+			"",
+			theme.MenuDropDownIcon(),
+			func() {
+				currentBusy, currentLoading := getOperationState()
+				if currentBusy || currentLoading {
+					return
+				}
+
+				menu := fyne.NewMenu(
+					"",
+					fyne.NewMenuItem("Force Resync", func() {
+						dialog.ShowConfirm(
+							"Force Resync",
+							"Local replica vault data and sync history will be deleted and downloaded again from the Source of Truth. Continue?",
+							func(ok bool) {
+								if !ok {
+									return
+								}
+
+								currentBusy, currentLoading := getOperationState()
+								if currentBusy || currentLoading {
+									return
+								}
+
+								runOperation(
+									"Force Resyncing Vaults...",
+									func() error {
+										return vaultService.ForceResync()
+									},
+									func() {
+										dialog.ShowInformation(
+											"Success",
+											"Vaults successfully resynchronized.",
+											window,
+										)
+										reload()
+									},
+								)
+							},
+							window,
+						)
+					}),
+				)
+
+				popup := widget.NewPopUpMenu(menu, window.Canvas())
+
+				position := fyne.CurrentApp().Driver().AbsolutePositionForObject(
+					forceResyncButton,
+				)
+
+				position.Y += forceResyncButton.Size().Height
+
+				popup.ShowAtPosition(position)
 			},
 		)
 	} else {
@@ -482,7 +548,13 @@ func New(
 	toolbarButtons := make([]fyne.CanvasObject, 0, 2)
 
 	if context.IsRemote {
-		toolbarButtons = append(toolbarButtons, syncButton)
+		toolbarButtons = append(
+			toolbarButtons,
+			container.NewHBox(
+				syncButton,
+				forceResyncButton,
+			),
+		)
 	} else {
 		toolbarButtons = append(toolbarButtons, reloadButton)
 	}
