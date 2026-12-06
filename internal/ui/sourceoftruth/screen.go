@@ -123,9 +123,18 @@ func New(
 
 	var list *widget.List
 	var searchTimer *time.Timer
+	var updateDiscoveryUI func()
 
 	search := widget.NewEntry()
 	search.SetPlaceHolder("Search by identity or address...")
+
+	showDiscoveryWait := func() {
+		dialog.ShowInformation(
+			"Discovery in Progress",
+			"Please wait until discovery is complete.",
+			window,
+		)
+	}
 
 	reload := func() {
 		updatedList, err := sotService.List()
@@ -365,6 +374,7 @@ func New(
 
 			editButton.OnTapped = func() {
 				if !discoveryState.Done() {
+					showDiscoveryWait()
 					return
 				}
 
@@ -386,6 +396,7 @@ func New(
 
 			deleteButton.OnTapped = func() {
 				if !discoveryState.Done() {
+					showDiscoveryWait()
 					return
 				}
 
@@ -431,6 +442,7 @@ func New(
 		theme.ContentAddIcon(),
 		func() {
 			if !discoveryState.Done() {
+				showDiscoveryWait()
 				return
 			}
 
@@ -600,9 +612,18 @@ func New(
 
 	discoveryLoading := widget.NewProgressBarInfinite()
 
+	rediscoverButton := widget.NewButtonWithIcon(
+		"",
+		theme.SearchReplaceIcon(),
+		nil,
+	)
+
+	rediscoverButton.Disable()
+
 	discoveryIndicator := container.NewHBox(
 		discoveryLoading,
 		discoveryStatus,
+		rediscoverButton,
 	)
 
 	discoveryBar := container.New(
@@ -655,13 +676,13 @@ func New(
 		discoveryLoading: discoveryLoading,
 	}
 
-	updateDiscoveryUI := func() {
-		screen.discoveryLoading.Hide()
+	updateDiscoveryUI = func() {
+		discoveryLoading.Hide()
 
 		if discoveryState.Error() != nil {
-			screen.discoveryStatus.SetText("Discovery failed")
+			discoveryStatus.SetText("Discovery failed")
 		} else {
-			screen.discoveryStatus.SetText(
+			discoveryStatus.SetText(
 				fmt.Sprintf(
 					"Discovery complete · %d server(s) found",
 					discoveryState.Count(),
@@ -669,9 +690,30 @@ func New(
 			)
 		}
 
-		screen.newButton.Enable()
-		screen.list.Refresh()
-		screen.Content.Refresh()
+		newButton.Enable()
+		rediscoverButton.Enable()
+
+		list.Refresh()
+		content.Refresh()
+	}
+
+	rediscoverButton.OnTapped = func() {
+		if !discoveryState.Rediscover() {
+			return
+		}
+
+		discoveryLoading.Show()
+		discoveryStatus.SetText("Discovering Source of Truth...")
+
+		newButton.Disable()
+		rediscoverButton.Disable()
+
+		list.Refresh()
+		content.Refresh()
+
+		discoveryState.OnDone(func() {
+			fyne.Do(updateDiscoveryUI)
+		})
 	}
 
 	if discoveryState.Done() {
@@ -685,6 +727,7 @@ func New(
 	list.OnSelected = func(id widget.ListItemID) {
 		if !discoveryState.Done() {
 			list.Unselect(id)
+			showDiscoveryWait()
 			return
 		}
 

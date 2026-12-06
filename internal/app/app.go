@@ -42,6 +42,62 @@ func Run(dev bool) {
 
 	discoveryState := discovery.NewState()
 
+	discover := func() {
+		go func() {
+			log.Println("[SERVER DISCOVERY] starting...")
+
+			servers, err := appDeps.ServerService.Discover(
+				5 * time.Second,
+			)
+
+			if err != nil {
+				log.Printf(
+					"[SERVER DISCOVERY] warn: %v\n",
+					err,
+				)
+			} else {
+				log.Printf(
+					"[SERVER DISCOVERY] found %d server(s)\n",
+					len(servers),
+				)
+
+				for _, server := range servers {
+					address := server.Address()
+					dialAddress := server.DialAddress()
+
+					log.Printf(
+						"server: source=%s name=%q host=%q ip=%s port=%d\n",
+						server.Source,
+						server.Name,
+						server.Host,
+						server.IP,
+						server.Port,
+					)
+
+					log.Printf(
+						"configuring dial address: %s -> %s\n",
+						address,
+						dialAddress,
+					)
+
+					appDeps.Client.ConfigureDialAddress(
+						address,
+						dialAddress,
+					)
+				}
+			}
+
+			log.Println("[SERVER DISCOVERY] done")
+
+			discoveryState.Complete(
+				len(servers),
+				err,
+			)
+		}()
+	}
+
+	discoveryState.SetRediscover(discover)
+
 	loginScreen := login.New(
 		window,
 		appDeps,
@@ -54,59 +110,7 @@ func Run(dev bool) {
 	window.SetContent(loginScreen.Content)
 	window.Show()
 
-	go func() {
-		log.Println("[SERVER DISCOVERY] starting...")
-
-		servers, err := appDeps.ServerService.Discover(
-			5 * time.Second,
-		)
-
-		if err != nil {
-			log.Printf(
-				"[SERVER DISCOVERY] warn: %v\n",
-				err,
-			)
-		} else {
-			log.Printf(
-				"[SERVER DISCOVERY] found %d server(s)\n",
-				len(servers),
-			)
-
-			for _, server := range servers {
-				address := server.Address()
-				dialAddress := server.DialAddress()
-
-				log.Printf(
-					"server: source=%s name=%q host=%q ip=%s port=%d\n",
-					server.Source,
-					server.Name,
-					server.Host,
-					server.IP,
-					server.Port,
-				)
-
-				log.Printf(
-					"configuring dial address: %s -> %s\n",
-					address,
-					dialAddress,
-				)
-
-				appDeps.Client.ConfigureDialAddress(
-					address,
-					dialAddress,
-				)
-			}
-		}
-
-		log.Println("[SERVER DISCOVERY] done")
-
-		// Harus selalu Complete, termasuk saat discovery error.
-		// Kalau tidak, UI akan tetap disabled selamanya.
-		discoveryState.Complete(
-			len(servers),
-			err,
-		)
-	}()
+	discover()
 
 	window.ShowAndRun()
 }

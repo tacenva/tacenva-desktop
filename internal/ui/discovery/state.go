@@ -9,7 +9,8 @@ type State struct {
 	err   error
 	count int
 
-	callbacks []func()
+	callbacks  []func()
+	rediscover func()
 }
 
 func NewState() *State {
@@ -37,12 +38,40 @@ func (s *State) Count() int {
 	return s.count
 }
 
+func (s *State) SetRediscover(callback func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.rediscover = callback
+}
+
+func (s *State) Rediscover() bool {
+	s.mu.Lock()
+
+	if !s.done || s.rediscover == nil {
+		s.mu.Unlock()
+		return false
+	}
+
+	s.done = false
+	s.err = nil
+	s.count = 0
+	s.callbacks = nil
+
+	callback := s.rediscover
+
+	s.mu.Unlock()
+
+	callback()
+
+	return true
+}
+
 func (s *State) OnDone(callback func()) {
 	s.mu.Lock()
 
 	if s.done {
 		s.mu.Unlock()
-
 		callback()
 		return
 	}
