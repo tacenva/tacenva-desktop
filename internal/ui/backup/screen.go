@@ -683,7 +683,6 @@ func (s *Screen) reload() {
 		fyne.Do(func() {
 			if err != nil {
 				s.setStatus("Operation status: Unknown")
-				dialog.ShowError(err, s.window)
 				return
 			}
 
