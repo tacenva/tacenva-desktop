@@ -23,6 +23,7 @@ import (
 	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-core/util/keyring"
 	"github.com/tacenva/tacenva-desktop/internal/ui/discovery"
+	"github.com/tacenva/tacenva-desktop/internal/ui/setting"
 	"github.com/tacenva/tacenva-services/api"
 	tacenvaserviceapp "github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
@@ -425,32 +426,6 @@ func New(
 		})
 	}
 
-	searchToolbar := container.New(
-		layout.NewCustomPaddedLayout(
-			0,
-			0,
-			24,
-			24,
-		),
-		search,
-	)
-
-	listContent := container.NewBorder(
-		searchToolbar,
-		nil,
-		nil,
-		nil,
-		container.New(
-			layout.NewCustomPaddedLayout(
-				0,
-				0,
-				24,
-				24,
-			),
-			list,
-		),
-	)
-
 	newButton := widget.NewButtonWithIcon(
 		"New",
 		theme.ContentAddIcon(),
@@ -489,6 +464,38 @@ func New(
 		newButton,
 	)
 
+	searchToolbar := container.New(
+		layout.NewCustomPaddedLayout(
+			0,
+			0,
+			24,
+			24,
+		),
+		container.NewBorder(
+			nil,
+			nil,
+			nil,
+			newButtonContainer,
+			search,
+		),
+	)
+
+	listContent := container.NewBorder(
+		searchToolbar,
+		nil,
+		nil,
+		nil,
+		container.New(
+			layout.NewCustomPaddedLayout(
+				0,
+				0,
+				24,
+				24,
+			),
+			list,
+		),
+	)
+
 	helpButton := widget.NewButtonWithIcon(
 		"Help",
 		theme.HelpIcon(),
@@ -512,9 +519,68 @@ func New(
 		helpButton,
 	)
 
+	settingsButton := widget.NewButtonWithIcon(
+		"Settings",
+		theme.SettingsIcon(),
+		func() {
+			previousContent := window.Content()
+
+			settingScreen := setting.New(
+				window,
+				version,
+				func(currentPassword, newPassword string) error {
+					return sotService.ChangePassword(
+						currentPassword,
+						newPassword,
+					)
+				},
+			)
+
+			backButton := widget.NewButtonWithIcon(
+				"Back",
+				theme.NavigateBackIcon(),
+				func() {
+					window.SetContent(previousContent)
+				},
+			)
+
+			settingsHeader := container.New(
+				layout.NewCustomPaddedLayout(
+					0,
+					0,
+					24,
+					24,
+				),
+				container.NewHBox(
+					backButton,
+					widget.NewLabelWithStyle(
+						"Settings",
+						fyne.TextAlignLeading,
+						fyne.TextStyle{Bold: true},
+					),
+				),
+			)
+
+			settingsContent := container.NewBorder(
+				settingsHeader,
+				nil,
+				nil,
+				nil,
+				settingScreen.Content,
+			)
+
+			window.SetContent(settingsContent)
+		},
+	)
+
+	settingsButtonContainer := container.NewGridWrap(
+		fyne.NewSize(90, 36),
+		settingsButton,
+	)
+
 	actionsContent := container.NewHBox(
 		helpButtonContainer,
-		newButtonContainer,
+		settingsButtonContainer,
 		layout.NewSpacer(),
 	)
 

@@ -15,7 +15,6 @@ type menuItem string
 const (
 	menuVault         menuItem = "vault"
 	menuAccessControl menuItem = "access_control"
-	menuSettings      menuItem = "settings"
 )
 
 type navItem struct {
@@ -133,7 +132,6 @@ func (item *navItem) refreshBackground() {
 func newSidebar(
 	vaultMenu func(),
 	accessControlMenu func(),
-	settingsMenu func(),
 ) (fyne.CanvasObject, *navItem) {
 	logo := widget.NewLabelWithStyle(
 		"Menu",
@@ -147,7 +145,6 @@ func newSidebar(
 
 	var vault *navItem
 	var accessControl *navItem
-	var settings *navItem
 
 	selectItem := func(item *navItem) {
 		if item == nil || item.disabled {
@@ -161,8 +158,6 @@ func newSidebar(
 			onSelect = vaultMenu
 		case menuAccessControl:
 			onSelect = accessControlMenu
-		case menuSettings:
-			onSelect = settingsMenu
 		default:
 			return
 		}
@@ -201,16 +196,6 @@ func newSidebar(
 		},
 	)
 
-	settings = newNavItem(
-		menuSettings,
-		"Settings",
-		theme.SettingsIcon(),
-		false,
-		func() {
-			selectItem(settings)
-		},
-	)
-
 	menu := container.NewVBox(
 		vault,
 		accessControl,
@@ -224,7 +209,6 @@ func newSidebar(
 
 	content := container.NewBorder(
 		top,
-		settings,
 		nil,
 		nil,
 		layout.NewSpacer(),

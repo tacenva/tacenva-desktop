@@ -12,7 +12,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/tacenva/tacenva-desktop/internal/ui/accesscontrol"
-	"github.com/tacenva/tacenva-desktop/internal/ui/setting"
 	"github.com/tacenva/tacenva-desktop/internal/ui/vault"
 	"github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/health"
@@ -77,17 +76,6 @@ func New(
 
 	var screen *Screen
 	var acScreen *accesscontrol.Screen
-
-	settingScreen := setting.New(
-		window,
-		version,
-		func(currentPassword, newPassword string) error {
-			return sotService.ChangePassword(
-				currentPassword,
-				newPassword,
-			)
-		},
-	)
 
 	title := widget.NewLabelWithStyle(
 		"Tacenva",
@@ -183,13 +171,6 @@ func New(
 		mainContent.Refresh()
 	}
 
-	showSettings := func() {
-		mainContent.Objects = []fyne.CanvasObject{
-			settingScreen.Content,
-		}
-		mainContent.Refresh()
-	}
-
 	var sidebar fyne.CanvasObject
 	var accessControlItem *navItem
 
@@ -197,13 +178,11 @@ func New(
 		sidebar, accessControlItem = newSidebar(
 			showVault,
 			showAccessControl,
-			showSettings,
 		)
 	} else {
 		sidebar, accessControlItem = newSidebar(
 			showVault,
 			nil,
-			showSettings,
 		)
 	}
 
