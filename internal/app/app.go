@@ -28,11 +28,15 @@ func Run(dev bool) {
 		return
 	}
 
-	services := coreapp.NewServices(
-		appDeps.SqliteDB,
-		appDeps.AppDB,
-		appDeps.Config.Identity(),
+	services, err := coreapp.NewServices(
+		appDeps.CoreDB,
+		appDeps.BackupDB,
+		appDeps.Config,
 	)
+	if err != nil {
+		log.Println(err)
+		return
+	}
 
 	sotService := sourceoftruth.NewService(
 		appDeps,

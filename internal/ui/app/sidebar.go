@@ -14,6 +14,7 @@ type menuItem string
 
 const (
 	menuVault         menuItem = "vault"
+	menuBackup        menuItem = "backup"
 	menuAccessControl menuItem = "access_control"
 )
 
@@ -97,6 +98,9 @@ func (item *navItem) MouseOut() {
 	item.refreshBackground()
 }
 
+func (item *navItem) MouseMoved(_ *desktop.MouseEvent) {
+}
+
 func (item *navItem) SetSelected(selected bool) {
 	if item.disabled {
 		return
@@ -104,9 +108,6 @@ func (item *navItem) SetSelected(selected bool) {
 
 	item.selected = selected
 	item.refreshBackground()
-}
-
-func (item *navItem) MouseMoved(_ *desktop.MouseEvent) {
 }
 
 func (item *navItem) SetDisabled(disabled bool) {
@@ -137,9 +138,10 @@ func (item *navItem) refreshBackground() {
 
 func newSidebar(
 	vaultMenu func(),
+	backupMenu func(),
 	accessControlMenu func(),
 	onAccessControlDisabled func(),
-) (fyne.CanvasObject, *navItem) {
+) (fyne.CanvasObject, *navItem, *navItem) {
 	logo := widget.NewLabelWithStyle(
 		"Menu",
 		fyne.TextAlignLeading,
@@ -151,6 +153,7 @@ func newSidebar(
 	var selectedItem *navItem
 
 	var vault *navItem
+	var backup *navItem
 	var accessControl *navItem
 
 	selectItem := func(item *navItem) {
@@ -163,6 +166,8 @@ func newSidebar(
 		switch item.menu {
 		case menuVault:
 			onSelect = vaultMenu
+		case menuBackup:
+			onSelect = backupMenu
 		case menuAccessControl:
 			onSelect = accessControlMenu
 		default:
@@ -193,6 +198,16 @@ func newSidebar(
 		},
 	)
 
+	backup = newNavItem(
+		menuBackup,
+		"Backup",
+		theme.HistoryIcon(),
+		false,
+		func() {
+			selectItem(backup)
+		},
+	)
+
 	accessControl = newNavItem(
 		menuAccessControl,
 		"Access Control",
@@ -208,6 +223,7 @@ func newSidebar(
 	menu := container.NewVBox(
 		vault,
 		accessControl,
+		backup,
 	)
 
 	top := container.NewVBox(
@@ -223,8 +239,8 @@ func newSidebar(
 		layout.NewSpacer(),
 	)
 
-	// Vault menjadi menu default.
+	// Vault is the default menu.
 	selectItem(vault)
 
-	return container.NewPadded(content), accessControl
+	return container.NewPadded(content), backup, accessControl
 }

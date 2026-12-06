@@ -238,7 +238,6 @@ func New(
 			window,
 			appDeps,
 			nodeContext,
-			version,
 			masterKey,
 			coreServices,
 			sotService,
