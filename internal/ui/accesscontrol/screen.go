@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -15,6 +16,7 @@ import (
 	"github.com/tacenva/tacenva-core/contract"
 	"github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-core/util/keyring"
+	"github.com/tacenva/tacenva-desktop/internal/ui/configfile"
 	"github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/accesscontrol"
 	coreApp "github.com/tacenva/tacpass-core/app"
@@ -1336,76 +1338,65 @@ func showUserActionDialog(
 	)
 }
 
-func showSecretKeyDialog(
-	window fyne.Window,
-	encodedKey string,
-) {
+func showSecretKeyDialog(window fyne.Window, encodedKey string) {
 	encodedKeyEntry := widget.NewEntry()
 	encodedKeyEntry.SetText(encodedKey)
 	encodedKeyEntry.Password = true
 
-	var showHideButton *widget.Button
-	showHideButton = widget.NewButtonWithIcon(
-		"",
-		theme.VisibilityIcon(),
-		func() {
-			encodedKeyEntry.Password = !encodedKeyEntry.Password
-
-			if encodedKeyEntry.Password {
-				showHideButton.SetIcon(theme.VisibilityIcon())
-			} else {
-				showHideButton.SetIcon(theme.VisibilityOffIcon())
-			}
-
-			encodedKeyEntry.Refresh()
-		},
-	)
-
 	warning := widget.NewLabelWithStyle(
-		"IMPORTANT: This secret key will only be displayed once.\n"+
-			"Copy and securely store it now. You will not be able to retrieve it again.",
+		"Save your secret key now. It cannot be recovered later.",
 		fyne.TextAlignLeading,
 		fyne.TextStyle{Bold: true},
 	)
+	warning.Wrapping = fyne.TextWrapWord
 
-	encodedKeySection := container.NewBorder(
-		nil,
-		nil,
-		nil,
-		showHideButton,
-		encodedKeyEntry,
-	)
+	copyButton := widget.NewButtonWithIcon("Copy", theme.ContentCopyIcon(), func() {
+		window.Clipboard().SetContent(encodedKey)
 
-	copyButton := widget.NewButtonWithIcon(
-		"Copy Encoded Key",
-		theme.ContentCopyIcon(),
-		func() {
-			window.Clipboard().SetContent(encodedKey)
+		dialog.ShowInformation(
+			"Copied",
+			"Secret key copied to clipboard.",
+			window,
+		)
+	})
 
-			dialog.ShowInformation(
-				"Copied",
-				"Encoded key copied to clipboard. Store it securely.",
-				window,
-			)
-		},
+	saveButton := widget.NewButtonWithIcon("Save", theme.DocumentSaveIcon(), func() {
+		filename := fmt.Sprintf(
+			"access-group-secret-key_%s.json",
+			time.Now().Format("20060102_150405"),
+		)
+
+		configfile.ShowSaveJSON(
+			window,
+			filename,
+			map[string]string{
+				"secret_key": encodedKey,
+			},
+			"Secret key saved successfully.",
+		)
+	})
+
+	actions := container.NewGridWithColumns(
+		2,
+		copyButton,
+		saveButton,
 	)
 
 	content := container.NewVBox(
 		warning,
-		widget.NewSeparator(),
-		widget.NewLabel("Encoded Secret Key:"),
-		encodedKeySection,
-		copyButton,
+		widget.NewLabel("Encoded Secret Key"),
+		encodedKeyEntry,
+		actions,
 	)
 
 	secretDialog := dialog.NewCustom(
-		"Access Created Successfully",
-		"I've Saved My Key",
+		"Access Group Created",
+		"Done",
 		content,
 		window,
 	)
 
-	secretDialog.Resize(fyne.NewSize(520, 240))
+	secretDialog.Resize(fyne.NewSize(310, 160))
 	secretDialog.Show()
 }
 
