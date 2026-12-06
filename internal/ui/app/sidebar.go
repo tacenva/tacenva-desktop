@@ -20,14 +20,15 @@ const (
 type navItem struct {
 	widget.BaseWidget
 
-	menu     menuItem
-	icon     *widget.Icon
-	label    *widget.Label
-	bg       *canvas.Rectangle
-	onTap    func()
-	hover    bool
-	selected bool
-	disabled bool
+	menu          menuItem
+	icon          *widget.Icon
+	label         *widget.Label
+	bg            *canvas.Rectangle
+	onTap         func()
+	onDisabledTap func()
+	hover         bool
+	selected      bool
+	disabled      bool
 }
 
 func newNavItem(
@@ -70,11 +71,16 @@ func (item *navItem) CreateRenderer() fyne.WidgetRenderer {
 }
 
 func (item *navItem) Tapped(_ *fyne.PointEvent) {
-	if item.disabled || item.onTap == nil {
+	if item.disabled {
+		if item.onDisabledTap != nil {
+			item.onDisabledTap()
+		}
 		return
 	}
 
-	item.onTap()
+	if item.onTap != nil {
+		item.onTap()
+	}
 }
 
 func (item *navItem) MouseIn(_ *desktop.MouseEvent) {
@@ -132,6 +138,7 @@ func (item *navItem) refreshBackground() {
 func newSidebar(
 	vaultMenu func(),
 	accessControlMenu func(),
+	onAccessControlDisabled func(),
 ) (fyne.CanvasObject, *navItem) {
 	logo := widget.NewLabelWithStyle(
 		"Menu",
@@ -195,6 +202,8 @@ func newSidebar(
 			selectItem(accessControl)
 		},
 	)
+
+	accessControl.onDisabledTap = onAccessControlDisabled
 
 	menu := container.NewVBox(
 		vault,

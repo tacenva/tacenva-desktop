@@ -2,12 +2,14 @@ package app
 
 import (
 	stdcontext "context"
+	"errors"
 	"image/color"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -178,10 +180,19 @@ func New(
 		sidebar, accessControlItem = newSidebar(
 			showVault,
 			showAccessControl,
+			func() {
+				if !healthService.IsReachable() {
+					dialog.ShowError(
+						errors.New("Access Control is unavailable while disconnected."),
+						window,
+					)
+				}
+			},
 		)
 	} else {
 		sidebar, accessControlItem = newSidebar(
 			showVault,
+			nil,
 			nil,
 		)
 	}
