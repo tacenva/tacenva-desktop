@@ -1,6 +1,10 @@
-name: Stable Release
+name: Release
 
 on:
+  push:
+    branches:
+      - alpha
+
   workflow_dispatch:
     inputs:
       bump:
@@ -16,19 +20,23 @@ permissions:
   contents: write
 
 concurrency:
-  group: stable-release
+  group: release
   cancel-in-progress: false
 
 jobs:
   prepare:
-    name: Generate Stable Version
+    name: Prepare Release
     runs-on: ubuntu-24.04
 
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       previous_tag: ${{ steps.version.outputs.previous_tag }}
+      release_type: ${{ steps.version.outputs.release_type }}
+      target_branch: ${{ steps.version.outputs.target_branch }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
 
     env:
+      BASE_VERSION: "1.0.0"
       BUMP: ${{ inputs.bump }}
 
     steps:
@@ -38,9 +46,24 @@ jobs:
           fetch-depth: 0
 
       - name: Verify Branch
+        shell: bash
         run: |
-          if [[ "$GITHUB_REF_NAME" != "main" ]]; then
-            echo "Error: Stable release must run from main branch."
+          case "$GITHUB_EVENT_NAME" in
+            push)
+              EXPECTED_BRANCH="alpha"
+              ;;
+            workflow_dispatch)
+              EXPECTED_BRANCH="main"
+              ;;
+            *)
+              echo "Unsupported release event: $GITHUB_EVENT_NAME"
+              exit 1
+              ;;
+          esac
+
+          if [[ "$GITHUB_REF_NAME" != "$EXPECTED_BRANCH" ]]; then
+            echo "Error: $GITHUB_EVENT_NAME release must run from $EXPECTED_BRANCH branch."
+            echo "Current branch: $GITHUB_REF_NAME"
             exit 1
           fi
 
@@ -51,48 +74,91 @@ jobs:
         id: version
         shell: bash
         run: |
-          LAST_TAG=$(git tag --list \
-            | awk '/^v[1-9][0-9]*\.[0-9]+\.[0-9]+$/ { print }' \
-            | sort -V \
-            | tail -n 1)
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            RELEASE_TYPE="alpha"
+            TARGET_BRANCH="alpha"
+            PRERELEASE="true"
 
-          if [[ -z "$LAST_TAG" ]]; then
-            MAJOR=1
-            MINOR=0
-            PATCH=0
-            PREVIOUS_TAG=""
-          else
-            VERSION="${LAST_TAG#v}"
-            IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+            PREFIX="v${BASE_VERSION}-alpha"
+
+            LAST_TAG=$(git tag --list "${PREFIX}.*" \
+              --sort=-version:refname | head -n 1)
+
+            if [[ -z "$LAST_TAG" ]]; then
+              NEXT=1
+            else
+              LAST_NUMBER="${LAST_TAG##*.}"
+
+              if [[ ! "$LAST_NUMBER" =~ ^[0-9]+$ ]]; then
+                echo "Invalid tag: $LAST_TAG"
+                exit 1
+              fi
+
+              NEXT=$((LAST_NUMBER + 1))
+            fi
+
+            NEW_TAG="${PREFIX}.${NEXT}"
             PREVIOUS_TAG="$LAST_TAG"
 
-            case "$BUMP" in
-              minor)
-                MINOR=$((MINOR + 1))
-                PATCH=0
-                ;;
-              patch)
-                PATCH=$((PATCH + 1))
-                ;;
-              *)
-                echo "Invalid version increment: $BUMP"
-                exit 1
-                ;;
-            esac
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            RELEASE_TYPE="stable"
+            TARGET_BRANCH="main"
+            PRERELEASE="false"
+
+            LAST_TAG=$(git tag --list \
+              | awk '/^v[1-9][0-9]*\.[0-9]+\.[0-9]+$/ { print }' \
+              | sort -V \
+              | tail -n 1)
+
+            if [[ -z "$LAST_TAG" ]]; then
+              MAJOR=1
+              MINOR=0
+              PATCH=0
+              PREVIOUS_TAG=""
+            else
+              VERSION="${LAST_TAG#v}"
+              IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+              PREVIOUS_TAG="$LAST_TAG"
+
+              case "$BUMP" in
+                minor)
+                  MINOR=$((MINOR + 1))
+                  PATCH=0
+                  ;;
+                patch)
+                  PATCH=$((PATCH + 1))
+                  ;;
+                *)
+                  echo "Invalid version increment: $BUMP"
+                  exit 1
+                  ;;
+              esac
+            fi
+
+            NEW_TAG="v${MAJOR}.${MINOR}.${PATCH}"
+
+          else
+            echo "Unsupported release event: $GITHUB_EVENT_NAME"
+            exit 1
           fi
 
-          NEW_TAG="v${MAJOR}.${MINOR}.${PATCH}"
-
-          if git ls-remote --exit-code --tags origin "refs/tags/${NEW_TAG}" >/dev/null 2>&1; then
+          if git ls-remote --exit-code --tags origin \
+            "refs/tags/${NEW_TAG}" >/dev/null 2>&1; then
             echo "Error: Tag already exists: $NEW_TAG"
             exit 1
           fi
 
           echo "tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
           echo "previous_tag=$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
+          echo "release_type=$RELEASE_TYPE" >> "$GITHUB_OUTPUT"
+          echo "target_branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
+          echo "Release type: $RELEASE_TYPE"
           echo "Next release: $NEW_TAG"
           echo "Previous release: ${PREVIOUS_TAG:-none}"
+          echo "Target branch: $TARGET_BRANCH"
+          echo "Pre-release: $PRERELEASE"
 
   build:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}
@@ -143,13 +209,16 @@ jobs:
           retention-days: 7
 
   release:
-    name: Create Stable Tag & Release
+    name: Create ${{ needs.prepare.outputs.release_type }} Release
     needs: [prepare, build]
     runs-on: ubuntu-24.04
 
     env:
       NEW_TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
+      RELEASE_TYPE: ${{ needs.prepare.outputs.release_type }}
+      TARGET_BRANCH: ${{ needs.prepare.outputs.target_branch }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
@@ -169,7 +238,8 @@ jobs:
         run: |
           git fetch --force --tags
 
-          if git ls-remote --exit-code --tags origin "refs/tags/${NEW_TAG}" >/dev/null 2>&1; then
+          if git ls-remote --exit-code --tags origin \
+            "refs/tags/${NEW_TAG}" >/dev/null 2>&1; then
             echo "Tag already exists: ${NEW_TAG}"
             exit 1
           fi
@@ -196,6 +266,9 @@ jobs:
 
             const currentTag = process.env.NEW_TAG;
             const previousTag = process.env.PREVIOUS_TAG || null;
+            const targetBranch = process.env.TARGET_BRANCH;
+            const prerelease = process.env.PRERELEASE === 'true';
+            const releaseType = process.env.RELEASE_TYPE;
 
             const categories = {
               Features: ['feat', 'init'],
@@ -386,13 +459,13 @@ jobs:
                 repo,
                 tag_name: currentTag,
                 name: currentTag,
-                target_commitish: 'main',
+                target_commitish: targetBranch,
                 body,
                 draft: false,
-                prerelease: false,
+                prerelease,
               });
 
-            core.info(`Created stable release: ${release.html_url}`);
+            core.info(`Created ${releaseType} release: ${release.html_url}`);
 
             const assetDirectory = 'dist';
 
@@ -430,12 +503,21 @@ jobs:
             core.info(`Uploaded ${assets.length} release assets.`);
 
       - name: Release Summary
+        shell: bash
         run: |
-          echo "## Stable Release Created" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$RELEASE_TYPE" == "alpha" ]]; then
+            RELEASE_TITLE="Alpha Release Created"
+            RELEASE_LABEL="Pre-release"
+          else
+            RELEASE_TITLE="Stable Release Created"
+            RELEASE_LABEL="Stable Release"
+          fi
+
+          echo "## $RELEASE_TITLE" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Version:** $NEW_TAG" >> "$GITHUB_STEP_SUMMARY"
-          echo "**Branch:** main" >> "$GITHUB_STEP_SUMMARY"
-          echo "**Type:** Stable Release" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Branch:** $TARGET_BRANCH" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Type:** $RELEASE_LABEL" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "### Binaries" >> "$GITHUB_STEP_SUMMARY"
           ls -1 dist/ >> "$GITHUB_STEP_SUMMARY"
