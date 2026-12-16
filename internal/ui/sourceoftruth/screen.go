@@ -27,6 +27,7 @@ import (
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
 	"github.com/tacenva/tacenva-services/entity"
 	tacpassapp "github.com/tacenva/tacpass-core/app"
+	tacvarsapp "github.com/tacenva/tacvars-core/app"
 )
 
 type OpenNodeFunc func(
@@ -53,7 +54,8 @@ func New(
 	appDeps *tacenvaserviceapp.Deps,
 	version string,
 	masterKey string,
-	coreServices *tacpassapp.Services,
+	tacpassService *tacpassapp.Services,
+	tacvarsService *tacvarsapp.Services,
 	sotService *sourceoftruth.Service,
 	discoveryState *discovery.State,
 ) *Screen {
@@ -196,7 +198,7 @@ func New(
 
 			nodeContext.AuthorizedUser = nil
 		} else {
-			authorizedUser, err := coreServices.Auth.GetUserData(
+			authorizedUser, err := tacpassService.Auth.GetUserData(
 				nodeContext.SelectedSot.Auth.Token,
 			)
 			if err != nil {
@@ -213,14 +215,14 @@ func New(
 		)
 
 		if nodeContext.IsRemote {
-			if err := coreServices.Vault.Replica.SetConfig(
+			if err := tacpassService.Vault.Replica.SetConfig(
 				vaultDir,
 				masterKey,
 			); err != nil {
 				return nil, err
 			}
 		} else {
-			coreServices.Vault.Sot.SetConfig(vaultDir)
+			tacpassService.Vault.Sot.SetConfig(vaultDir)
 		}
 
 		var nodeScreen *app.Screen
@@ -230,7 +232,8 @@ func New(
 			appDeps,
 			nodeContext,
 			masterKey,
-			coreServices,
+			tacpassService,
+			tacvarsService,
 			sotService,
 			func() {
 				nodeScreen.Stop()

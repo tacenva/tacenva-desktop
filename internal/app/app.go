@@ -16,7 +16,9 @@ import (
 	replicaCore "github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
 
-	coreapp "github.com/tacenva/tacpass-core/app"
+	tacenvaapp "github.com/tacenva/tacenva-core/app"
+	tacpassapp "github.com/tacenva/tacpass-core/app"
+	tacvarsapp "github.com/tacenva/tacvars-core/app"
 )
 
 func Run(dev bool) {
@@ -63,7 +65,7 @@ func Run(dev bool) {
 			statusLabel.SetText("Initializing services...")
 		})
 
-		services, err := coreapp.NewServices(
+		tacenvaService, err := tacenvaapp.NewServices(
 			appDeps.CoreDB,
 			appDeps.BackupDB,
 			appDeps.Config,
@@ -78,10 +80,18 @@ func Run(dev bool) {
 			return
 		}
 
+		tacpassservices := tacpassapp.NewServices(
+			appDeps.CoreDB,
+			tacenvaService,
+		)
+		tacvarsservices := tacvarsapp.NewServices(
+			appDeps.CoreDB,
+			tacenvaService,
+		)
 		sotService := sourceoftruth.NewService(
 			appDeps,
-			services.Auth,
-			services.AccessControl,
+			tacenvaService.Auth,
+			tacenvaService.AccessControl,
 		)
 
 		discoveryState := discovery.NewState()
@@ -146,7 +156,8 @@ func Run(dev bool) {
 			window,
 			appDeps,
 			Version,
-			services,
+			tacpassservices,
+			tacvarsservices,
 			sotService,
 			discoveryState,
 		)

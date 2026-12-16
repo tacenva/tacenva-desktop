@@ -12,7 +12,8 @@ import (
 	"github.com/tacenva/tacenva-desktop/internal/ui/sourceoftruth"
 	"github.com/tacenva/tacenva-services/app"
 	rCoreSot "github.com/tacenva/tacenva-services/app/sourceoftruth"
-	coreApp "github.com/tacenva/tacpass-core/app"
+	tacpassapp "github.com/tacenva/tacpass-core/app"
+	tacvarsapp "github.com/tacenva/tacvars-core/app"
 )
 
 type Screen struct {
@@ -24,7 +25,8 @@ func New(
 	window fyne.Window,
 	appDeps *app.Deps,
 	version string,
-	coreService *coreApp.Services,
+	tacpassapp *tacpassapp.Services,
+	tacvarsapp *tacvarsapp.Services,
 	sotService *rCoreSot.Service,
 	discoveryState *discovery.State,
 ) *Screen {
@@ -110,7 +112,8 @@ func New(
 			appDeps,
 			version,
 			password.Text,
-			coreService,
+			tacpassapp,
+			tacvarsapp,
 			sotService,
 			discoveryState,
 		)
