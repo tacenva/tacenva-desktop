@@ -17,6 +17,7 @@ import (
 
 	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
+	variablesui "github.com/tacenva/tacenva-desktop/internal/ui/variables"
 	"github.com/tacenva/tacenva-services/app"
 	environmentservice "github.com/tacenva/tacenva-services/app/environment"
 	serviceservice "github.com/tacenva/tacenva-services/app/service"
@@ -661,6 +662,80 @@ func New(
 		},
 	)
 
+	// Klik Service untuk membuka Variables Screen.
+	entryList.OnSelected = func(id widget.ListItemID) {
+		if id < 0 || id >= len(filteredServices) {
+			return
+		}
+
+		currentBusy, currentLoading := getOperationState()
+		if currentBusy || currentLoading {
+			return
+		}
+
+		selectedService := filteredServices[id]
+
+		go func() {
+			loaded, _, err := environmentService.List()
+
+			if err != nil {
+				fyne.Do(func() {
+					dialog.ShowError(err, window)
+					entryList.UnselectAll()
+				})
+				return
+			}
+
+			environments := make([]variablesui.Environment, 0)
+
+			for _, environment := range loaded {
+				if environment.ServiceID != selectedService.ID {
+					continue
+				}
+
+				environments = append(
+					environments,
+					variablesui.Environment{
+						ID:   environment.ID,
+						Name: environment.Name,
+					},
+				)
+			}
+
+			fyne.Do(func() {
+				if len(environments) == 0 {
+					dialog.ShowInformation(
+						"No Environments",
+						"This Service does not have any environments.",
+						window,
+					)
+					entryList.UnselectAll()
+					return
+				}
+
+				variablesScreen := variablesui.NewScreenWithEnvironments(
+					window,
+					environments,
+					context.IsRemote,
+					func() {
+						content.Objects = []fyne.CanvasObject{
+							serviceContent,
+						}
+						content.Refresh()
+						entryList.UnselectAll()
+					},
+				)
+
+				content.Objects = []fyne.CanvasObject{
+					variablesScreen.Content(),
+				}
+				content.Refresh()
+
+				variablesScreen.Show()
+			})
+		}()
+	}
+
 	if isWriter {
 		newEntryButton = widget.NewButtonWithIcon(
 			"New",
@@ -980,6 +1055,7 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
+// showForm tetap menggunakan implementasi Service Screen sebelumnya.
 func showForm(
 	window fyne.Window,
 	selectedService *tacvarsentity.Service,
@@ -1320,7 +1396,6 @@ func showForm(
 			)
 
 			environmentList.Add(container.NewCenter(emptyState))
-
 			environmentList.Refresh()
 			return
 		}
