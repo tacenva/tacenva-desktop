@@ -14,7 +14,7 @@ type menuItem string
 
 const (
 	menuVault         menuItem = "vault"
-	menuProject       menuItem = "project"
+	menuService       menuItem = "service"
 	menuBackup        menuItem = "backup"
 	menuAccessControl menuItem = "access_control"
 )
@@ -139,7 +139,7 @@ func (item *navItem) refreshBackground() {
 
 func newSidebar(
 	vaultMenu func(),
-	projectMenu func(),
+	serviceMenu func(),
 	backupMenu func(),
 	accessControlMenu func(),
 	onAccessControlDisabled func(),
@@ -160,7 +160,7 @@ func newSidebar(
 	var selectedItem *navItem
 
 	var vault *navItem
-	var project *navItem
+	var service *navItem
 	var backup *navItem
 	var accessControl *navItem
 
@@ -174,8 +174,8 @@ func newSidebar(
 		switch item.menu {
 		case menuVault:
 			onSelect = vaultMenu
-		case menuProject:
-			onSelect = projectMenu
+		case menuService:
+			onSelect = serviceMenu
 		case menuBackup:
 			onSelect = backupMenu
 		case menuAccessControl:
@@ -208,13 +208,13 @@ func newSidebar(
 		},
 	)
 
-	project = newNavItem(
-		menuProject,
-		"Project",
+	service = newNavItem(
+		menuService,
+		"Service Vault",
 		theme.FolderIcon(),
 		false,
 		func() {
-			selectItem(project)
+			selectItem(service)
 		},
 	)
 
@@ -242,7 +242,7 @@ func newSidebar(
 
 	menu := container.NewVBox(
 		vault,
-		project,
+		service,
 		accessControl,
 		backup,
 	)
@@ -263,5 +263,5 @@ func newSidebar(
 	// Vault is the default menu.
 	selectItem(vault)
 
-	return container.NewPadded(content), project, backup, accessControl
+	return container.NewPadded(content), service, backup, accessControl
 }

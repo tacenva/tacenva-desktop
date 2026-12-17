@@ -15,7 +15,7 @@ import (
 
 	"github.com/tacenva/tacenva-desktop/internal/ui/accesscontrol"
 	backupUI "github.com/tacenva/tacenva-desktop/internal/ui/backup"
-	projectUI "github.com/tacenva/tacenva-desktop/internal/ui/project"
+	serviceUI "github.com/tacenva/tacenva-desktop/internal/ui/service"
 	"github.com/tacenva/tacenva-desktop/internal/ui/vault"
 	"github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/health"
@@ -28,13 +28,13 @@ type Screen struct {
 	Content fyne.CanvasObject
 
 	vaultScreen         *vault.Screen
-	projectScreen       *projectUI.Screen
+	serviceScreen       *serviceUI.Screen
 	backupScreen        *backupUI.Screen
 	accessControlScreen *accesscontrol.Screen
 
 	statusCircle      *canvas.Circle
 	statusLabel       *widget.Label
-	projectItem       *navItem
+	serviceItem       *navItem
 	backupItem        *navItem
 	accessControlItem *navItem
 
@@ -81,7 +81,7 @@ func New(
 		sotService,
 	)
 
-	projectScreen := projectUI.New(
+	serviceScreen := serviceUI.New(
 		window,
 		appDeps,
 		context,
@@ -173,9 +173,9 @@ func New(
 		mainContent.Refresh()
 	}
 
-	showProject := func() {
+	showService := func() {
 		mainContent.Objects = []fyne.CanvasObject{
-			projectScreen.Content,
+			serviceScreen.Content,
 		}
 		mainContent.Refresh()
 	}
@@ -212,14 +212,14 @@ func New(
 	}
 
 	var sidebar fyne.CanvasObject
-	var projectItem *navItem
+	var serviceItem *navItem
 	var backupItem *navItem
 	var accessControlItem *navItem
 
 	if isAdmin {
-		sidebar, projectItem, backupItem, accessControlItem = newSidebar(
+		sidebar, serviceItem, backupItem, accessControlItem = newSidebar(
 			showVault,
-			showProject,
+			showService,
 			showBackup,
 			showAccessControl,
 			func() {
@@ -232,9 +232,9 @@ func New(
 			},
 		)
 	} else {
-		sidebar, projectItem, backupItem, accessControlItem = newSidebar(
+		sidebar, serviceItem, backupItem, accessControlItem = newSidebar(
 			showVault,
-			showProject,
+			showService,
 			showBackup,
 			nil,
 			nil,
@@ -274,13 +274,13 @@ func New(
 	screen = &Screen{
 		Content:             content,
 		vaultScreen:         vaultScreen,
-		projectScreen:       projectScreen,
+		serviceScreen:       serviceScreen,
 		backupScreen:        backupScreen,
 		accessControlScreen: acScreen,
 
 		statusCircle:      statusCircle,
 		statusLabel:       statusLabel,
-		projectItem:       projectItem,
+		serviceItem:       serviceItem,
 		backupItem:        backupItem,
 		accessControlItem: accessControlItem,
 

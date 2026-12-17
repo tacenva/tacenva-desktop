@@ -1,4 +1,4 @@
-package project
+package service
 
 import (
 	"fmt"
@@ -17,7 +17,7 @@ import (
 	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
 	"github.com/tacenva/tacenva-services/app"
-	projectServicePackage "github.com/tacenva/tacenva-services/app/project"
+	serviceServicePackage "github.com/tacenva/tacenva-services/app/service"
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
 	coreApp "github.com/tacenva/tacvars-core/app"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
@@ -34,33 +34,33 @@ func New(
 	coreService *coreApp.Services,
 	sotService *sourceoftruth.Service,
 ) *Screen {
-	projectService := projectServicePackage.NewService(
+	serviceService := serviceServicePackage.NewService(
 		appDeps,
 		context,
-		coreService.Project,
+		coreService.Service,
 		sotService,
 	)
 
 	isWriter := context.SelectedSot.Auth.Level.AllowsWrite()
 
 	loadAccessGroups := func(refresh bool) ([]tacenvaentity.AccessGroup, error) {
-		return projectService.AllAccessGroup(refresh)
+		return serviceService.AllAccessGroup(refresh)
 	}
 
 	var searchTimer *time.Timer
 
 	search := widget.NewEntry()
-	search.SetPlaceHolder("Search project...")
+	search.SetPlaceHolder("Search service...")
 
-	allProjects := make([]tacvarsentity.Project, 0)
-	filteredProjects := make([]tacvarsentity.Project, 0)
+	allServices := make([]tacvarsentity.Service, 0)
+	filteredServices := make([]tacvarsentity.Service, 0)
 
 	var entryList *widget.List
 	var syncButton *widget.Button
 	var forceResyncButton *widget.Button
 	var reloadButton *widget.Button
 	var newEntryButton *widget.Button
-	var projectContent fyne.CanvasObject
+	var serviceContent fyne.CanvasObject
 
 	needSyncState := false
 	busy := false
@@ -75,19 +75,19 @@ func New(
 		return busy, listLoading
 	}
 
-	filterProject := func(
-		projects []tacvarsentity.Project,
+	filterService := func(
+		services []tacvarsentity.Service,
 		query string,
-	) []tacvarsentity.Project {
+	) []tacvarsentity.Service {
 		query = strings.ToLower(strings.TrimSpace(query))
 
 		if query == "" {
-			return append([]tacvarsentity.Project(nil), projects...)
+			return append([]tacvarsentity.Service(nil), services...)
 		}
 
-		filtered := make([]tacvarsentity.Project, 0)
+		filtered := make([]tacvarsentity.Service, 0)
 
-		for _, item := range projects {
+		for _, item := range services {
 			if strings.Contains(strings.ToLower(item.Name), query) {
 				filtered = append(filtered, item)
 			}
@@ -130,19 +130,19 @@ func New(
 	}
 
 	content := container.NewMax()
-	loadingView := loading.New("Loading projects...")
+	loadingView := loading.New("Loading services...")
 
-	applyProject := func(
-		projects []tacvarsentity.Project,
+	applyService := func(
+		services []tacvarsentity.Service,
 		needSync bool,
 	) {
-		allProjects = append(
-			[]tacvarsentity.Project(nil),
-			projects...,
+		allServices = append(
+			[]tacvarsentity.Service(nil),
+			services...,
 		)
 
-		filteredProjects = filterProject(
-			allProjects,
+		filteredServices = filterService(
+			allServices,
 			search.Text,
 		)
 
@@ -170,22 +170,22 @@ func New(
 		updateActionStates()
 
 		go func() {
-			updatedProjects, needSync, err := projectService.List()
+			updatedServices, needSync, err := serviceService.List()
 
 			fyne.Do(func() {
 				stateMu.Lock()
 				listLoading = false
 				stateMu.Unlock()
 
-				if err != nil && updatedProjects == nil {
-					loadingView.Show(projectContent)
+				if err != nil && updatedServices == nil {
+					loadingView.Show(serviceContent)
 					updateActionStates()
 					dialog.ShowError(err, window)
 					return
 				}
 
-				applyProject(updatedProjects, needSync)
-				loadingView.Show(projectContent)
+				applyService(updatedServices, needSync)
+				loadingView.Show(serviceContent)
 
 				if err != nil {
 					dialog.ShowError(err, window)
@@ -239,9 +239,9 @@ func New(
 				}
 
 				runOperation(
-					"Syncing Projects...",
+					"Syncing Services...",
 					func() error {
-						return projectService.SyncProject()
+						return serviceService.SyncService()
 					},
 					func() {
 						reload()
@@ -267,7 +267,7 @@ func New(
 						func() {
 							dialog.ShowConfirm(
 								"Force Resync",
-								"Local replica project data and sync history will be deleted and downloaded again from the Source of Truth. Continue?",
+								"Local replica service data and sync history will be deleted and downloaded again from the Source of Truth. Continue?",
 								func(ok bool) {
 									if !ok {
 										return
@@ -280,14 +280,14 @@ func New(
 									}
 
 									runOperation(
-										"Force Resyncing Projects...",
+										"Force Resyncing Services...",
 										func() error {
-											return projectService.ForceResync()
+											return serviceService.ForceResync()
 										},
 										func() {
 											dialog.ShowInformation(
 												"Success",
-												"Projects successfully resynchronized.",
+												"Services successfully resynchronized.",
 												window,
 											)
 
@@ -325,9 +325,9 @@ func New(
 		)
 	}
 
-	openProjectForm := func(
-		selectedProject *tacvarsentity.Project,
-		onSave func(*tacvarsentity.Project, []string),
+	openServiceForm := func(
+		selectedService *tacvarsentity.Service,
+		onSave func(*tacvarsentity.Service, []string),
 	) {
 		currentBusy, currentLoading := getOperationState()
 
@@ -346,7 +346,7 @@ func New(
 
 				showForm(
 					window,
-					selectedProject,
+					selectedService,
 					context.SelectedSot.AccessGroup.ID,
 					groups,
 					loadAccessGroups,
@@ -358,7 +358,7 @@ func New(
 
 	entryList = widget.NewList(
 		func() int {
-			return len(filteredProjects)
+			return len(filteredServices)
 		},
 		func() fyne.CanvasObject {
 			name := widget.NewLabel("")
@@ -429,11 +429,11 @@ func New(
 			)
 		},
 		func(id widget.ListItemID, obj fyne.CanvasObject) {
-			if id < 0 || id >= len(filteredProjects) {
+			if id < 0 || id >= len(filteredServices) {
 				return
 			}
 
-			selected := filteredProjects[id]
+			selected := filteredServices[id]
 
 			row, ok := obj.(*fyne.Container)
 			if !ok || len(row.Objects) < 2 {
@@ -519,25 +519,25 @@ func New(
 					return
 				}
 
-				selectedProject := selected
+				selectedService := selected
 
-				openProjectForm(
-					&selectedProject,
+				openServiceForm(
+					&selectedService,
 					func(
-						updated *tacvarsentity.Project,
+						updated *tacvarsentity.Service,
 						groupIDs []string,
 					) {
 						updated.GroupIDs = groupIDs
 
 						runOperation(
-							"Saving Project changes...",
+							"Saving Service changes...",
 							func() error {
-								return projectService.UpdateProject(updated)
+								return serviceService.UpdateService(updated)
 							},
 							func() {
 								dialog.ShowInformation(
 									"Success",
-									"Project successfully updated.",
+									"Service successfully updated.",
 									window,
 								)
 
@@ -556,8 +556,8 @@ func New(
 				}
 
 				dialog.ShowConfirm(
-					"Delete Project",
-					"Project \""+selected.Name+"\" will be deleted. Continue?",
+					"Delete Service",
+					"Service \""+selected.Name+"\" will be deleted. Continue?",
 					func(ok bool) {
 						if !ok {
 							return
@@ -575,14 +575,14 @@ func New(
 						}
 
 						runOperation(
-							"Deleting Project...",
+							"Deleting Service...",
 							func() error {
-								return projectService.DeleteProject(&selected)
+								return serviceService.DeleteService(&selected)
 							},
 							func() {
 								dialog.ShowInformation(
 									"Success",
-									"Project successfully deleted.",
+									"Service successfully deleted.",
 									window,
 								)
 
@@ -610,24 +610,24 @@ func New(
 					return
 				}
 
-				openProjectForm(
+				openServiceForm(
 					nil,
 					func(
-						newProject *tacvarsentity.Project,
+						newService *tacvarsentity.Service,
 						groupIDs []string,
 					) {
 						runOperation(
-							"Creating Project...",
+							"Creating Service...",
 							func() error {
-								return projectService.CreateProject(
-									newProject.Name,
+								return serviceService.CreateService(
+									newService.Name,
 									groupIDs,
 								)
 							},
 							func() {
 								dialog.ShowInformation(
 									"Success",
-									"Project successfully created.",
+									"Service successfully created.",
 									window,
 								)
 
@@ -673,7 +673,7 @@ func New(
 	)
 
 	sectionTitle := canvas.NewText(
-		"Projects",
+		"Services",
 		theme.Color(theme.ColorNameForeground),
 	)
 
@@ -711,7 +711,7 @@ func New(
 
 	sectionTitleContainer := container.NewPadded(sectionTitle)
 
-	projectHeader := container.NewVBox(
+	serviceHeader := container.NewVBox(
 		sectionTitleContainer,
 		container.NewGridWrap(
 			fyne.NewSize(1, 8),
@@ -721,8 +721,8 @@ func New(
 		listHeader,
 	)
 
-	projectContent = container.NewBorder(
-		projectHeader,
+	serviceContent = container.NewBorder(
+		serviceHeader,
 		nil,
 		nil,
 		nil,
@@ -741,13 +741,13 @@ func New(
 		searchTimer = time.AfterFunc(
 			200*time.Millisecond,
 			func() {
-				filtered := filterProject(
-					allProjects,
+				filtered := filterService(
+					allServices,
 					query,
 				)
 
 				fyne.Do(func() {
-					filteredProjects = filtered
+					filteredServices = filtered
 					entryList.UnselectAll()
 					entryList.Refresh()
 				})
@@ -756,23 +756,23 @@ func New(
 	}
 
 	go func() {
-		updatedProjects, needSync, err := projectService.List()
+		updatedServices, needSync, err := serviceService.List()
 
 		fyne.Do(func() {
 			stateMu.Lock()
 			listLoading = false
 			stateMu.Unlock()
 
-			if err != nil && updatedProjects == nil {
-				applyProject(allProjects, false)
-				loadingView.Show(projectContent)
+			if err != nil && updatedServices == nil {
+				applyService(allServices, false)
+				loadingView.Show(serviceContent)
 				updateActionStates()
 				dialog.ShowError(err, window)
 				return
 			}
 
-			applyProject(updatedProjects, needSync)
-			loadingView.Show(projectContent)
+			applyService(updatedServices, needSync)
+			loadingView.Show(serviceContent)
 
 			if err != nil {
 				dialog.ShowError(err, window)
@@ -785,34 +785,34 @@ func New(
 	}
 }
 
-type scopeDraft struct {
+type environmentDraft struct {
 	Name     string
 	GroupIDs map[string]bool
 }
 
 func showForm(
 	window fyne.Window,
-	selectedProject *tacvarsentity.Project,
+	selectedService *tacvarsentity.Service,
 	userGroupID string,
 	groups []tacenvaentity.AccessGroup,
 	loadGroups func(bool) ([]tacenvaentity.AccessGroup, error),
-	onSave func(*tacvarsentity.Project, []string),
+	onSave func(*tacvarsentity.Service, []string),
 ) {
-	isEdit := selectedProject != nil
+	isEdit := selectedService != nil
 
-	var currentProject tacvarsentity.Project
+	var currentService tacvarsentity.Service
 	if isEdit {
-		currentProject = *selectedProject
+		currentService = *selectedService
 	}
 
 	nameEntry := widget.NewEntry()
-	nameEntry.SetText(currentProject.Name)
-	nameEntry.SetPlaceHolder("Enter project name")
+	nameEntry.SetText(currentService.Name)
+	nameEntry.SetPlaceHolder("Enter service name")
 
 	selectedGroups := make(map[string]bool)
 
 	if isEdit {
-		for _, id := range currentProject.GroupIDs {
+		for _, id := range currentService.GroupIDs {
 			selectedGroups[id] = true
 		}
 	}
@@ -821,7 +821,7 @@ func showForm(
 		selectedGroups[userGroupID] = true
 	}
 
-	scopeDrafts := make([]scopeDraft, 0)
+	environmentDrafts := make([]environmentDraft, 0)
 
 	getSelectedGroupIDs := func() []string {
 		ids := make([]string, 0)
@@ -836,10 +836,10 @@ func showForm(
 		return ids
 	}
 
-	getScopeGroupCount := func(scope scopeDraft) int {
+	getEnvironmentGroupCount := func(environment environmentDraft) int {
 		count := 0
 
-		for _, selected := range scope.GroupIDs {
+		for _, selected := range environment.GroupIDs {
 			if selected {
 				count++
 			}
@@ -848,9 +848,9 @@ func showForm(
 		return count
 	}
 
-	scopeUsesGroup := func(groupID string) bool {
-		for _, scope := range scopeDrafts {
-			if scope.GroupIDs[groupID] {
+	environmentUsesGroup := func(groupID string) bool {
+		for _, environment := range environmentDrafts {
+			if environment.GroupIDs[groupID] {
 				return true
 			}
 		}
@@ -877,7 +877,7 @@ func showForm(
 	groupSummary := widget.NewLabel("")
 
 	var updateGroupList func(string)
-	var updateScopeList func()
+	var updateEnvironmentList func()
 
 	updateGroupSummary := func() {
 		groupSummary.SetText(
@@ -910,17 +910,17 @@ func showForm(
 					selectedGroups[groupID] = true
 					updateGroupSummary()
 
-					if updateScopeList != nil {
-						updateScopeList()
+					if updateEnvironmentList != nil {
+						updateEnvironmentList()
 					}
 					return
 				}
 
-				if scopeUsesGroup(groupID) {
+				if environmentUsesGroup(groupID) {
 					dialog.ShowConfirm(
 						"Remove Group",
-						"This group is assigned to one or more scopes. "+
-							"Removing it will also remove it from those scopes. Continue?",
+						"This group is assigned to one or more environments. "+
+							"Removing it will also remove it from those environments. Continue?",
 						func(ok bool) {
 							if !ok {
 								updateGroupList(groupSearch.Text)
@@ -929,15 +929,15 @@ func showForm(
 
 							delete(selectedGroups, groupID)
 
-							for i := range scopeDrafts {
-								delete(scopeDrafts[i].GroupIDs, groupID)
+							for i := range environmentDrafts {
+								delete(environmentDrafts[i].GroupIDs, groupID)
 							}
 
 							updateGroupList(groupSearch.Text)
 							updateGroupSummary()
 
-							if updateScopeList != nil {
-								updateScopeList()
+							if updateEnvironmentList != nil {
+								updateEnvironmentList()
 							}
 						},
 						window,
@@ -948,8 +948,8 @@ func showForm(
 				delete(selectedGroups, groupID)
 				updateGroupSummary()
 
-				if updateScopeList != nil {
-					updateScopeList()
+				if updateEnvironmentList != nil {
+					updateEnvironmentList()
 				}
 			}
 
@@ -984,8 +984,8 @@ func showForm(
 			updateGroupList(groupSearch.Text)
 			updateGroupSummary()
 
-			if updateScopeList != nil {
-				updateScopeList()
+			if updateEnvironmentList != nil {
+				updateEnvironmentList()
 			}
 		},
 	)
@@ -1005,7 +1005,7 @@ func showForm(
 					continue
 				}
 
-				if scopeUsesGroup(group.ID) {
+				if environmentUsesGroup(group.ID) {
 					continue
 				}
 
@@ -1019,8 +1019,8 @@ func showForm(
 			updateGroupList(groupSearch.Text)
 			updateGroupSummary()
 
-			if updateScopeList != nil {
-				updateScopeList()
+			if updateEnvironmentList != nil {
+				updateEnvironmentList()
 			}
 		},
 	)
@@ -1048,8 +1048,8 @@ func showForm(
 				groups = updatedGroups
 				updateGroupList(groupSearch.Text)
 
-				if updateScopeList != nil {
-					updateScopeList()
+				if updateEnvironmentList != nil {
+					updateEnvironmentList()
 				}
 			})
 		}()
@@ -1073,12 +1073,12 @@ func showForm(
 	groupContent := container.NewBorder(
 		container.NewVBox(
 			widget.NewLabelWithStyle(
-				"Project Groups",
+				"Service Groups",
 				fyne.TextAlignLeading,
 				fyne.TextStyle{Bold: true},
 			),
 			widget.NewLabel(
-				"Select the groups that are allowed to access this project.",
+				"Select the groups that are allowed to access this service.",
 			),
 			groupToolbar,
 			widget.NewSeparator(),
@@ -1089,25 +1089,25 @@ func showForm(
 		groupScroll,
 	)
 
-	// Scope editor dialog
+	// Environment editor dialog
 
-	editScope := func(index int) {
-		if index < 0 || index >= len(scopeDrafts) {
+	editEnvironment := func(index int) {
+		if index < 0 || index >= len(environmentDrafts) {
 			return
 		}
 
-		draft := scopeDraft{
-			Name:     scopeDrafts[index].Name,
+		draft := environmentDraft{
+			Name:     environmentDrafts[index].Name,
 			GroupIDs: make(map[string]bool),
 		}
 
-		for id, selected := range scopeDrafts[index].GroupIDs {
+		for id, selected := range environmentDrafts[index].GroupIDs {
 			draft.GroupIDs[id] = selected
 		}
 
-		scopeNameEntry := widget.NewEntry()
-		scopeNameEntry.SetText(draft.Name)
-		scopeNameEntry.SetPlaceHolder("Enter scope name")
+		environmentNameEntry := widget.NewEntry()
+		environmentNameEntry.SetText(draft.Name)
+		environmentNameEntry.SetPlaceHolder("Enter environment name")
 
 		groupChecks := container.NewVBox()
 
@@ -1115,7 +1115,7 @@ func showForm(
 
 		if len(availableGroupIDs) == 0 {
 			groupChecks.Add(
-				widget.NewLabel("No project groups selected."),
+				widget.NewLabel("No service groups selected."),
 			)
 		}
 
@@ -1147,11 +1147,11 @@ func showForm(
 
 		editorContent := container.NewVBox(
 			widget.NewLabelWithStyle(
-				"Scope Name",
+				"Environment Name",
 				fyne.TextAlignLeading,
 				fyne.TextStyle{Bold: true},
 			),
-			scopeNameEntry,
+			environmentNameEntry,
 			widget.NewSeparator(),
 			widget.NewLabelWithStyle(
 				"Access Groups",
@@ -1159,7 +1159,7 @@ func showForm(
 				fyne.TextStyle{Bold: true},
 			),
 			widget.NewLabel(
-				"Only groups selected in the project are available here.",
+				"Only groups selected in the service are available here.",
 			),
 			groupScroll,
 		)
@@ -1170,7 +1170,7 @@ func showForm(
 		)
 
 		dialog.ShowCustomConfirm(
-			"Edit Scope",
+			"Edit Environment",
 			"Save",
 			"Cancel",
 			editorContainer,
@@ -1179,60 +1179,60 @@ func showForm(
 					return
 				}
 
-				scopeDrafts[index].Name = strings.TrimSpace(scopeNameEntry.Text)
-				scopeDrafts[index].GroupIDs = draft.GroupIDs
+				environmentDrafts[index].Name = strings.TrimSpace(environmentNameEntry.Text)
+				environmentDrafts[index].GroupIDs = draft.GroupIDs
 
-				updateScopeList()
+				updateEnvironmentList()
 			},
 			window,
 		)
 	}
 
-	// Scopes tab
+	// Environments tab
 
-	scopeList := container.NewVBox()
+	environmentList := container.NewVBox()
 
-	updateScopeList = func() {
-		scopeList.Objects = nil
+	updateEnvironmentList = func() {
+		environmentList.Objects = nil
 
-		if len(scopeDrafts) == 0 {
+		if len(environmentDrafts) == 0 {
 			emptyState := container.NewCenter(
 				container.NewVBox(
 					widget.NewLabelWithStyle(
-						"No scopes yet",
+						"No environments yet",
 						fyne.TextAlignCenter,
 						fyne.TextStyle{Bold: true},
 					),
 					widget.NewLabel(
-						"Add a scope to organize your environment variables and secrets.",
+						"Add a environment to organize your environment variables and secrets.",
 					),
 				),
 			)
 
-			scopeList.Add(
+			environmentList.Add(
 				container.NewGridWrap(
 					fyne.NewSize(680, 180),
 					emptyState,
 				),
 			)
 
-			scopeList.Refresh()
+			environmentList.Refresh()
 			return
 		}
 
-		for i := range scopeDrafts {
+		for i := range environmentDrafts {
 			index := i
-			scope := scopeDrafts[index]
+			environment := environmentDrafts[index]
 
-			scopeName := strings.TrimSpace(scope.Name)
-			if scopeName == "" {
-				scopeName = "Untitled Scope"
+			environmentName := strings.TrimSpace(environment.Name)
+			if environmentName == "" {
+				environmentName = "Untitled Environment"
 			}
 
 			groupNames := make([]string, 0)
 
 			for _, groupID := range getSelectedGroupIDs() {
-				if scope.GroupIDs[groupID] {
+				if environment.GroupIDs[groupID] {
 					name := getGroupName(groupID)
 					if name != "" {
 						groupNames = append(groupNames, name)
@@ -1247,7 +1247,7 @@ func showForm(
 			}
 
 			nameLabel := widget.NewLabelWithStyle(
-				scopeName,
+				environmentName,
 				fyne.TextAlignLeading,
 				fyne.TextStyle{Bold: true},
 			)
@@ -1256,14 +1256,14 @@ func showForm(
 			descriptionLabel.Wrapping = fyne.TextWrapWord
 
 			countLabel := widget.NewLabel(
-				fmt.Sprintf("%d groups", getScopeGroupCount(scope)),
+				fmt.Sprintf("%d groups", getEnvironmentGroupCount(environment)),
 			)
 
 			editButton := widget.NewButtonWithIcon(
 				"",
 				theme.DocumentCreateIcon(),
 				func() {
-					editScope(index)
+					editEnvironment(index)
 				},
 			)
 
@@ -1272,19 +1272,19 @@ func showForm(
 				theme.DeleteIcon(),
 				func() {
 					dialog.ShowConfirm(
-						"Delete Scope",
-						"Delete scope \""+scopeDrafts[index].Name+"\"?",
+						"Delete Environment",
+						"Delete environment \""+environmentDrafts[index].Name+"\"?",
 						func(ok bool) {
 							if !ok {
 								return
 							}
 
-							scopeDrafts = append(
-								scopeDrafts[:index],
-								scopeDrafts[index+1:]...,
+							environmentDrafts = append(
+								environmentDrafts[:index],
+								environmentDrafts[index+1:]...,
 							)
 
-							updateScopeList()
+							updateEnvironmentList()
 						},
 						window,
 					)
@@ -1312,78 +1312,78 @@ func showForm(
 				details,
 			)
 
-			scopeList.Add(
+			environmentList.Add(
 				container.NewPadded(row),
 			)
 
-			if index < len(scopeDrafts)-1 {
-				scopeList.Add(widget.NewSeparator())
+			if index < len(environmentDrafts)-1 {
+				environmentList.Add(widget.NewSeparator())
 			}
 		}
 
-		scopeList.Refresh()
+		environmentList.Refresh()
 	}
 
-	addScopeButton := widget.NewButtonWithIcon(
-		"Add Scope",
+	addEnvironmentButton := widget.NewButtonWithIcon(
+		"Add Environment",
 		theme.ContentAddIcon(),
 		func() {
-			scopeDrafts = append(
-				scopeDrafts,
-				scopeDraft{
+			environmentDrafts = append(
+				environmentDrafts,
+				environmentDraft{
 					Name:     "",
 					GroupIDs: make(map[string]bool),
 				},
 			)
 
-			index := len(scopeDrafts) - 1
-			editScope(index)
+			index := len(environmentDrafts) - 1
+			editEnvironment(index)
 		},
 	)
 
-	scopeHeader := container.NewBorder(
+	environmentHeader := container.NewBorder(
 		nil,
 		nil,
 		nil,
-		addScopeButton,
+		addEnvironmentButton,
 		container.NewVBox(
 			widget.NewLabelWithStyle(
-				"Project Scopes",
+				"Service Environments",
 				fyne.TextAlignLeading,
 				fyne.TextStyle{Bold: true},
 			),
 			widget.NewLabel(
-				"Each scope can have its own access groups.",
+				"Each environment can have its own access groups.",
 			),
 		),
 	)
 
-	scopeScroll := container.NewVScroll(scopeList)
+	environmentScroll := container.NewVScroll(environmentList)
 
-	scopeContent := container.NewBorder(
-		scopeHeader,
+	environmentContent := container.NewBorder(
+		environmentHeader,
 		nil,
 		nil,
 		nil,
-		scopeScroll,
+		environmentScroll,
 	)
 
 	// Tabs
 
 	tabs := container.NewAppTabs(
 		container.NewTabItem("Access", groupContent),
-		container.NewTabItem("Scopes", scopeContent),
+		container.NewTabItem("Environments", environmentContent),
 	)
 
 	tabs.SetTabLocation(container.TabLocationTop)
 
 	updateGroupList("")
 	updateGroupSummary()
-	updateScopeList()
+	updateEnvironmentList()
 
 	nameSection := container.NewVBox(
 		widget.NewLabelWithStyle(
-			"Project Name",
+			"Service Name",
 			fyne.TextAlignLeading,
 			fyne.TextStyle{Bold: true},
 		),
@@ -1404,9 +1404,9 @@ func showForm(
 		formContent,
 	)
 
-	title := "New Project"
+	title := "New Service"
 	if isEdit {
-		title = "Edit Project"
+		title = "Edit Service"
 	}
 
 	dialog.ShowCustomConfirm(
@@ -1424,7 +1424,7 @@ func showForm(
 			if name == "" {
 				dialog.ShowInformation(
 					"Invalid Input",
-					"Project name is required.",
+					"Service name is required.",
 					window,
 				)
 				return
@@ -1435,47 +1435,47 @@ func showForm(
 			}
 
 			groupIDs := getSelectedGroupIDs()
-			scopeNames := make(map[string]bool)
+			environmentNames := make(map[string]bool)
 
-			for _, scope := range scopeDrafts {
-				scopeName := strings.TrimSpace(scope.Name)
+			for _, environment := range environmentDrafts {
+				environmentName := strings.TrimSpace(environment.Name)
 
-				if scopeName == "" {
+				if environmentName == "" {
 					dialog.ShowInformation(
-						"Invalid Scope",
-						"All scopes must have a name.",
+						"Invalid Environment",
+						"All environments must have a name.",
 						window,
 					)
 					return
 				}
 
-				normalizedName := strings.ToLower(scopeName)
+				normalizedName := strings.ToLower(environmentName)
 
-				if scopeNames[normalizedName] {
+				if environmentNames[normalizedName] {
 					dialog.ShowInformation(
-						"Invalid Scope",
-						"Scope names must be unique within a project.",
+						"Invalid Environment",
+						"Environment names must be unique within a service.",
 						window,
 					)
 					return
 				}
 
-				scopeNames[normalizedName] = true
+				environmentNames[normalizedName] = true
 
-				if getScopeGroupCount(scope) == 0 {
+				if getEnvironmentGroupCount(environment) == 0 {
 					dialog.ShowInformation(
-						"Invalid Scope",
-						"Scope \""+scopeName+"\" must have at least one group.",
+						"Invalid Environment",
+						"Environment \""+environmentName+"\" must have at least one group.",
 						window,
 					)
 					return
 				}
 
-				for groupID, selected := range scope.GroupIDs {
+				for groupID, selected := range environment.GroupIDs {
 					if selected && !selectedGroups[groupID] {
 						dialog.ShowInformation(
-							"Invalid Scope",
-							"Scope groups must be selected from project groups.",
+							"Invalid Environment",
+							"Environment groups must be selected from service groups.",
 							window,
 						)
 						return
@@ -1483,10 +1483,10 @@ func showForm(
 				}
 			}
 
-			currentProject.Name = name
+			currentService.Name = name
 
 			if onSave != nil {
-				onSave(&currentProject, groupIDs)
+				onSave(&currentService, groupIDs)
 			}
 		},
 		window,
