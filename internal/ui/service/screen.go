@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -17,7 +18,8 @@ import (
 	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
 	"github.com/tacenva/tacenva-services/app"
-	serviceServicePackage "github.com/tacenva/tacenva-services/app/service"
+	environmentservice "github.com/tacenva/tacenva-services/app/environment"
+	serviceservice "github.com/tacenva/tacenva-services/app/service"
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
 	coreApp "github.com/tacenva/tacvars-core/app"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
@@ -27,6 +29,12 @@ type Screen struct {
 	Content fyne.CanvasObject
 }
 
+type environmentDraft struct {
+	ID       string
+	Name     string
+	GroupIDs map[string]bool
+}
+
 func New(
 	window fyne.Window,
 	appDeps *app.Deps,
@@ -34,10 +42,17 @@ func New(
 	coreService *coreApp.Services,
 	sotService *sourceoftruth.Service,
 ) *Screen {
-	serviceService := serviceServicePackage.NewService(
+	serviceService := serviceservice.NewService(
 		appDeps,
 		context,
 		coreService.Service,
+		sotService,
+	)
+
+	environmentService := environmentservice.NewService(
+		appDeps,
+		context,
+		coreService.Environment,
 		sotService,
 	)
 
@@ -327,7 +342,13 @@ func New(
 
 	openServiceForm := func(
 		selectedService *tacvarsentity.Service,
-		onSave func(*tacvarsentity.Service, []string),
+		userGroupID string,
+		onSave func(
+			*tacvarsentity.Service,
+			[]string,
+			[]environmentDraft,
+			[]tacvarsentity.Environment,
+		),
 	) {
 		currentBusy, currentLoading := getOperationState()
 
@@ -337,19 +358,39 @@ func New(
 
 		go func() {
 			groups, err := loadAccessGroups(false)
-
-			fyne.Do(func() {
-				if err != nil {
+			if err != nil {
+				fyne.Do(func() {
 					dialog.ShowError(err, window)
+				})
+				return
+			}
+
+			var environments []tacvarsentity.Environment
+
+			if selectedService != nil {
+				loaded, _, err := environmentService.List()
+				if err != nil {
+					fyne.Do(func() {
+						dialog.ShowError(err, window)
+					})
 					return
 				}
 
+				for _, environment := range loaded {
+					if environment.ServiceID == selectedService.ID {
+						environments = append(environments, environment)
+					}
+				}
+			}
+
+			fyne.Do(func() {
 				showForm(
 					window,
 					selectedService,
-					context.SelectedSot.AccessGroup.ID,
+					userGroupID,
 					groups,
 					loadAccessGroups,
+					environments,
 					onSave,
 				)
 			})
@@ -523,21 +564,42 @@ func New(
 
 				openServiceForm(
 					&selectedService,
+					context.SelectedSot.AccessGroup.ID,
 					func(
 						updated *tacvarsentity.Service,
 						groupIDs []string,
+						drafts []environmentDraft,
+						existing []tacvarsentity.Environment,
 					) {
 						updated.GroupIDs = groupIDs
 
 						runOperation(
 							"Saving Service changes...",
 							func() error {
-								return serviceService.UpdateService(updated)
+								var errs []error
+
+								if err := serviceService.UpdateService(updated); err != nil {
+									errs = append(errs, fmt.Errorf(
+										"update service: %w",
+										err,
+									))
+								}
+
+								if err := syncEnvironments(
+									environmentService,
+									updated.ID,
+									existing,
+									drafts,
+								); err != nil {
+									errs = append(errs, err)
+								}
+
+								return errors.Join(errs...)
 							},
 							func() {
 								dialog.ShowInformation(
 									"Success",
-									"Service successfully updated.",
+									"Service and environments successfully updated.",
 									window,
 								)
 
@@ -612,22 +674,46 @@ func New(
 
 				openServiceForm(
 					nil,
+					context.SelectedSot.AccessGroup.ID,
 					func(
 						newService *tacvarsentity.Service,
 						groupIDs []string,
+						drafts []environmentDraft,
+						_ []tacvarsentity.Environment,
 					) {
 						runOperation(
 							"Creating Service...",
 							func() error {
-								return serviceService.CreateService(
+								serviceID, err := serviceService.CreateService(
 									newService.Name,
 									groupIDs,
 								)
+								if err != nil {
+									return fmt.Errorf(
+										"create service: %w",
+										err,
+									)
+								}
+
+								if err := syncEnvironments(
+									environmentService,
+									serviceID,
+									nil,
+									drafts,
+								); err != nil {
+									return fmt.Errorf(
+										"service created (%s), but some environments failed:\n%w",
+										serviceID,
+										err,
+									)
+								}
+
+								return nil
 							},
 							func() {
 								dialog.ShowInformation(
 									"Success",
-									"Service successfully created.",
+									"Service and environments successfully created.",
 									window,
 								)
 
@@ -785,9 +871,113 @@ func New(
 	}
 }
 
-type environmentDraft struct {
-	Name     string
-	GroupIDs map[string]bool
+func syncEnvironments(
+	environmentService *environmentservice.Service,
+	serviceID string,
+	existing []tacvarsentity.Environment,
+	drafts []environmentDraft,
+) error {
+	var errs []error
+
+	existingByID := make(map[string]tacvarsentity.Environment)
+	processedIDs := make(map[string]bool)
+
+	for _, environment := range existing {
+		existingByID[environment.ID] = environment
+	}
+
+	for _, draft := range drafts {
+		groupIDs := make([]string, 0)
+
+		for groupID, selected := range draft.GroupIDs {
+			if selected && groupID != "" {
+				groupIDs = append(groupIDs, groupID)
+			}
+		}
+
+		sort.Strings(groupIDs)
+
+		if draft.ID == "" {
+			if err := environmentService.CreateEnvironment(
+				serviceID,
+				draft.Name,
+				groupIDs,
+			); err != nil {
+				errs = append(errs, fmt.Errorf(
+					"create environment %q: %w",
+					draft.Name,
+					err,
+				))
+			}
+
+			continue
+		}
+
+		original, exists := existingByID[draft.ID]
+		if !exists {
+			errs = append(errs, fmt.Errorf(
+				"environment %q (%s): not found",
+				draft.Name,
+				draft.ID,
+			))
+			continue
+		}
+
+		processedIDs[draft.ID] = true
+
+		originalGroupIDs := append(
+			[]string(nil),
+			original.GroupIDs...,
+		)
+		sort.Strings(originalGroupIDs)
+
+		if original.Name == draft.Name &&
+			equalStrings(originalGroupIDs, groupIDs) {
+			continue
+		}
+
+		updated := original
+		updated.Name = draft.Name
+		updated.GroupIDs = groupIDs
+
+		if err := environmentService.UpdateEnvironment(&updated); err != nil {
+			errs = append(errs, fmt.Errorf(
+				"update environment %q: %w",
+				draft.Name,
+				err,
+			))
+		}
+	}
+
+	for _, original := range existing {
+		if processedIDs[original.ID] {
+			continue
+		}
+
+		if err := environmentService.DeleteEnvironment(&original); err != nil {
+			errs = append(errs, fmt.Errorf(
+				"delete environment %q: %w",
+				original.Name,
+				err,
+			))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+
+	return true
 }
 
 func showForm(
@@ -796,7 +986,13 @@ func showForm(
 	userGroupID string,
 	groups []tacenvaentity.AccessGroup,
 	loadGroups func(bool) ([]tacenvaentity.AccessGroup, error),
-	onSave func(*tacvarsentity.Service, []string),
+	existingEnvironments []tacvarsentity.Environment,
+	onSave func(
+		*tacvarsentity.Service,
+		[]string,
+		[]environmentDraft,
+		[]tacvarsentity.Environment,
+	),
 ) {
 	isEdit := selectedService != nil
 
@@ -809,53 +1005,58 @@ func showForm(
 	nameEntry.SetText(currentService.Name)
 	nameEntry.SetPlaceHolder("Enter service name")
 
-	selectedGroups := make(map[string]bool)
+	environmentDrafts := make([]environmentDraft, 0, len(existingEnvironments))
 
-	if isEdit {
-		for _, id := range currentService.GroupIDs {
-			selectedGroups[id] = true
+	for _, environment := range existingEnvironments {
+		draft := environmentDraft{
+			ID:       environment.ID,
+			Name:     environment.Name,
+			GroupIDs: make(map[string]bool),
 		}
+
+		for _, groupID := range environment.GroupIDs {
+			draft.GroupIDs[groupID] = true
+		}
+
+		if userGroupID != "" {
+			draft.GroupIDs[userGroupID] = true
+		}
+
+		environmentDrafts = append(environmentDrafts, draft)
 	}
 
-	if userGroupID != "" {
-		selectedGroups[userGroupID] = true
-	}
+	getEnvironmentGroupIDs := func() []string {
+		groupIDs := make(map[string]bool)
 
-	environmentDrafts := make([]environmentDraft, 0)
-
-	getSelectedGroupIDs := func() []string {
-		ids := make([]string, 0)
-
-		for id, selected := range selectedGroups {
-			if selected {
-				ids = append(ids, id)
+		for _, environment := range environmentDrafts {
+			for groupID, selected := range environment.GroupIDs {
+				if selected && groupID != "" {
+					groupIDs[groupID] = true
+				}
 			}
 		}
 
+		ids := make([]string, 0, len(groupIDs))
+
+		for groupID := range groupIDs {
+			ids = append(ids, groupID)
+		}
+
 		sort.Strings(ids)
+
 		return ids
 	}
 
 	getEnvironmentGroupCount := func(environment environmentDraft) int {
 		count := 0
 
-		for _, selected := range environment.GroupIDs {
-			if selected {
+		for groupID, selected := range environment.GroupIDs {
+			if selected && groupID != "" {
 				count++
 			}
 		}
 
 		return count
-	}
-
-	environmentUsesGroup := func(groupID string) bool {
-		for _, environment := range environmentDrafts {
-			if environment.GroupIDs[groupID] {
-				return true
-			}
-		}
-
-		return false
 	}
 
 	getGroupName := func(groupID string) string {
@@ -868,228 +1069,7 @@ func showForm(
 		return ""
 	}
 
-	// Access tab
-
-	groupSearch := widget.NewEntry()
-	groupSearch.SetPlaceHolder("Search groups...")
-
-	groupList := container.NewVBox()
-	groupSummary := widget.NewLabel("")
-
-	var updateGroupList func(string)
 	var updateEnvironmentList func()
-
-	updateGroupSummary := func() {
-		groupSummary.SetText(
-			fmt.Sprintf("%d groups selected", len(getSelectedGroupIDs())),
-		)
-	}
-
-	updateGroupList = func(query string) {
-		query = strings.ToLower(strings.TrimSpace(query))
-		groupList.Objects = nil
-
-		for _, group := range groups {
-			if query != "" &&
-				!strings.Contains(strings.ToLower(group.Name), query) {
-				continue
-			}
-
-			groupID := group.ID
-
-			check := widget.NewCheck(group.Name, nil)
-			check.SetChecked(selectedGroups[groupID])
-
-			check.OnChanged = func(checked bool) {
-				if groupID == userGroupID {
-					selectedGroups[groupID] = true
-					return
-				}
-
-				if checked {
-					selectedGroups[groupID] = true
-					updateGroupSummary()
-
-					if updateEnvironmentList != nil {
-						updateEnvironmentList()
-					}
-					return
-				}
-
-				if environmentUsesGroup(groupID) {
-					dialog.ShowConfirm(
-						"Remove Group",
-						"This group is assigned to one or more environments. "+
-							"Removing it will also remove it from those environments. Continue?",
-						func(ok bool) {
-							if !ok {
-								updateGroupList(groupSearch.Text)
-								return
-							}
-
-							delete(selectedGroups, groupID)
-
-							for i := range environmentDrafts {
-								delete(environmentDrafts[i].GroupIDs, groupID)
-							}
-
-							updateGroupList(groupSearch.Text)
-							updateGroupSummary()
-
-							if updateEnvironmentList != nil {
-								updateEnvironmentList()
-							}
-						},
-						window,
-					)
-					return
-				}
-
-				delete(selectedGroups, groupID)
-				updateGroupSummary()
-
-				if updateEnvironmentList != nil {
-					updateEnvironmentList()
-				}
-			}
-
-			if groupID == userGroupID {
-				check.Disable()
-			}
-
-			groupList.Add(check)
-		}
-
-		groupList.Refresh()
-	}
-
-	groupSearch.OnChanged = updateGroupList
-
-	selectAllButton := widget.NewButton(
-		"Select All",
-		func() {
-			query := strings.ToLower(strings.TrimSpace(groupSearch.Text))
-
-			for _, group := range groups {
-				if query == "" ||
-					strings.Contains(strings.ToLower(group.Name), query) {
-					selectedGroups[group.ID] = true
-				}
-			}
-
-			if userGroupID != "" {
-				selectedGroups[userGroupID] = true
-			}
-
-			updateGroupList(groupSearch.Text)
-			updateGroupSummary()
-
-			if updateEnvironmentList != nil {
-				updateEnvironmentList()
-			}
-		},
-	)
-
-	deselectAllButton := widget.NewButton(
-		"Deselect All",
-		func() {
-			query := strings.ToLower(strings.TrimSpace(groupSearch.Text))
-
-			for _, group := range groups {
-				if group.ID == userGroupID {
-					continue
-				}
-
-				if query != "" &&
-					!strings.Contains(strings.ToLower(group.Name), query) {
-					continue
-				}
-
-				if environmentUsesGroup(group.ID) {
-					continue
-				}
-
-				delete(selectedGroups, group.ID)
-			}
-
-			if userGroupID != "" {
-				selectedGroups[userGroupID] = true
-			}
-
-			updateGroupList(groupSearch.Text)
-			updateGroupSummary()
-
-			if updateEnvironmentList != nil {
-				updateEnvironmentList()
-			}
-		},
-	)
-
-	refreshButton := widget.NewButtonWithIcon(
-		"Refresh",
-		theme.ViewRefreshIcon(),
-		nil,
-	)
-
-	refreshButton.OnTapped = func() {
-		refreshButton.Disable()
-
-		go func() {
-			updatedGroups, err := loadGroups(true)
-
-			fyne.Do(func() {
-				refreshButton.Enable()
-
-				if err != nil {
-					dialog.ShowError(err, window)
-					return
-				}
-
-				groups = updatedGroups
-				updateGroupList(groupSearch.Text)
-
-				if updateEnvironmentList != nil {
-					updateEnvironmentList()
-				}
-			})
-		}()
-	}
-
-	groupToolbar := container.NewBorder(
-		nil,
-		nil,
-		nil,
-		container.NewHBox(
-			selectAllButton,
-			deselectAllButton,
-			refreshButton,
-		),
-		groupSearch,
-	)
-
-	groupScroll := container.NewVScroll(groupList)
-	groupScroll.SetMinSize(fyne.NewSize(700, 400))
-
-	groupContent := container.NewBorder(
-		container.NewVBox(
-			widget.NewLabelWithStyle(
-				"Service Groups",
-				fyne.TextAlignLeading,
-				fyne.TextStyle{Bold: true},
-			),
-			widget.NewLabel(
-				"Select the groups that are allowed to access this service.",
-			),
-			groupToolbar,
-			widget.NewSeparator(),
-		),
-		container.NewPadded(groupSummary),
-		nil,
-		nil,
-		groupScroll,
-	)
-
-	// Environment editor dialog
 
 	editEnvironment := func(index int) {
 		if index < 0 || index >= len(environmentDrafts) {
@@ -1097,6 +1077,7 @@ func showForm(
 		}
 
 		draft := environmentDraft{
+			ID:       environmentDrafts[index].ID,
 			Name:     environmentDrafts[index].Name,
 			GroupIDs: make(map[string]bool),
 		}
@@ -1105,45 +1086,173 @@ func showForm(
 			draft.GroupIDs[id] = selected
 		}
 
+		if userGroupID != "" {
+			draft.GroupIDs[userGroupID] = true
+		}
+
 		environmentNameEntry := widget.NewEntry()
 		environmentNameEntry.SetText(draft.Name)
 		environmentNameEntry.SetPlaceHolder("Enter environment name")
 
-		groupChecks := container.NewVBox()
+		groupList := container.NewVBox()
 
-		availableGroupIDs := getSelectedGroupIDs()
+		updateGroupList := func(query string) {
+			groupList.Objects = nil
 
-		if len(availableGroupIDs) == 0 {
-			groupChecks.Add(
-				widget.NewLabel("No service groups selected."),
-			)
-		}
+			query = strings.ToLower(strings.TrimSpace(query))
+			matched := 0
 
-		for _, groupID := range availableGroupIDs {
-			groupName := getGroupName(groupID)
-			if groupName == "" {
-				continue
+			for _, group := range groups {
+				if !strings.Contains(
+					strings.ToLower(group.Name),
+					query,
+				) {
+					continue
+				}
+
+				matched++
+
+				groupID := group.ID
+				check := widget.NewCheck(
+					group.Name,
+					func(checked bool) {
+						if groupID == userGroupID {
+							draft.GroupIDs[groupID] = true
+							return
+						}
+
+						if checked {
+							draft.GroupIDs[groupID] = true
+						} else {
+							delete(draft.GroupIDs, groupID)
+						}
+					},
+				)
+
+				check.SetChecked(draft.GroupIDs[groupID])
+
+				if groupID == userGroupID {
+					check.Disable()
+				}
+
+				groupList.Add(check)
 			}
 
-			id := groupID
+			if matched == 0 {
+				groupList.Add(widget.NewLabel("No access groups found."))
+			}
 
-			check := widget.NewCheck(
-				groupName,
-				func(checked bool) {
-					if checked {
-						draft.GroupIDs[id] = true
-					} else {
-						delete(draft.GroupIDs, id)
-					}
-				},
-			)
-
-			check.SetChecked(draft.GroupIDs[id])
-			groupChecks.Add(check)
+			groupList.Refresh()
 		}
 
-		groupScroll := container.NewVScroll(groupChecks)
-		groupScroll.SetMinSize(fyne.NewSize(420, 240))
+		searchEntry := widget.NewEntry()
+		searchEntry.SetPlaceHolder("Search groups...")
+		searchEntry.OnChanged = func(query string) {
+			updateGroupList(query)
+		}
+
+		selectAll := widget.NewButton(
+			"Select All",
+			func() {
+				query := strings.ToLower(strings.TrimSpace(searchEntry.Text))
+
+				for _, group := range groups {
+					if strings.Contains(
+						strings.ToLower(group.Name),
+						query,
+					) {
+						draft.GroupIDs[group.ID] = true
+					}
+				}
+
+				if userGroupID != "" {
+					draft.GroupIDs[userGroupID] = true
+				}
+
+				updateGroupList(searchEntry.Text)
+			},
+		)
+
+		clearSelection := widget.NewButton(
+			"Deselect All",
+			func() {
+				query := strings.ToLower(strings.TrimSpace(searchEntry.Text))
+
+				for _, group := range groups {
+					if !strings.Contains(
+						strings.ToLower(group.Name),
+						query,
+					) {
+						continue
+					}
+
+					if group.ID != userGroupID {
+						delete(draft.GroupIDs, group.ID)
+					}
+				}
+
+				if userGroupID != "" {
+					draft.GroupIDs[userGroupID] = true
+				}
+
+				updateGroupList(searchEntry.Text)
+			},
+		)
+
+		var refreshButton *widget.Button
+		refreshButton = widget.NewButtonWithIcon(
+			"",
+			theme.ViewRefreshIcon(),
+			func() {
+				refreshButton.Disable()
+
+				go func() {
+					updatedGroups, err := loadGroups(true)
+
+					fyne.Do(func() {
+						refreshButton.Enable()
+
+						if err != nil {
+							dialog.ShowError(err, window)
+							return
+						}
+
+						groups = updatedGroups
+
+						if userGroupID != "" {
+							draft.GroupIDs[userGroupID] = true
+						}
+
+						updateGroupList(searchEntry.Text)
+					})
+				}()
+			},
+		)
+
+		groupToolbar := container.NewBorder(
+			nil,
+			nil,
+			nil,
+			container.NewHBox(
+				selectAll,
+				clearSelection,
+				refreshButton,
+			),
+			searchEntry,
+		)
+
+		updateGroupList("")
+
+		groupScroll := container.NewVScroll(groupList)
+		groupScroll.SetMinSize(fyne.NewSize(420, 220))
+
+		groupContent := container.NewBorder(
+			groupToolbar,
+			nil,
+			nil,
+			nil,
+			groupScroll,
+		)
 
 		editorContent := container.NewVBox(
 			widget.NewLabelWithStyle(
@@ -1154,18 +1263,15 @@ func showForm(
 			environmentNameEntry,
 			widget.NewSeparator(),
 			widget.NewLabelWithStyle(
-				"Access Groups",
+				"Groups",
 				fyne.TextAlignLeading,
 				fyne.TextStyle{Bold: true},
 			),
-			widget.NewLabel(
-				"Only groups selected in the service are available here.",
-			),
-			groupScroll,
+			groupContent,
 		)
 
 		editorContainer := container.NewGridWrap(
-			fyne.NewSize(480, 390),
+			fyne.NewSize(520, 440),
 			editorContent,
 		)
 
@@ -1179,7 +1285,13 @@ func showForm(
 					return
 				}
 
-				environmentDrafts[index].Name = strings.TrimSpace(environmentNameEntry.Text)
+				if userGroupID != "" {
+					draft.GroupIDs[userGroupID] = true
+				}
+
+				environmentDrafts[index].Name = strings.TrimSpace(
+					environmentNameEntry.Text,
+				)
 				environmentDrafts[index].GroupIDs = draft.GroupIDs
 
 				updateEnvironmentList()
@@ -1188,33 +1300,26 @@ func showForm(
 		)
 	}
 
-	// Environments tab
-
 	environmentList := container.NewVBox()
 
 	updateEnvironmentList = func() {
 		environmentList.Objects = nil
 
 		if len(environmentDrafts) == 0 {
-			emptyState := container.NewCenter(
-				container.NewVBox(
-					widget.NewLabelWithStyle(
-						"No environments yet",
-						fyne.TextAlignCenter,
-						fyne.TextStyle{Bold: true},
-					),
-					widget.NewLabel(
-						"Add a environment to organize your environment variables and secrets.",
-					),
+			emptyState := container.NewVBox(
+				widget.NewLabelWithStyle(
+					"No environments yet",
+					fyne.TextAlignCenter,
+					fyne.TextStyle{Bold: true},
+				),
+				widget.NewLabelWithStyle(
+					"Add an environment to organize your environment variables and secrets.",
+					fyne.TextAlignCenter,
+					fyne.TextStyle{},
 				),
 			)
 
-			environmentList.Add(
-				container.NewGridWrap(
-					fyne.NewSize(680, 180),
-					emptyState,
-				),
-			)
+			environmentList.Add(container.NewCenter(emptyState))
 
 			environmentList.Refresh()
 			return
@@ -1229,15 +1334,25 @@ func showForm(
 				environmentName = "Untitled Environment"
 			}
 
-			groupNames := make([]string, 0)
+			groupIDs := make([]string, 0)
 
-			for _, groupID := range getSelectedGroupIDs() {
-				if environment.GroupIDs[groupID] {
-					name := getGroupName(groupID)
-					if name != "" {
-						groupNames = append(groupNames, name)
-					}
+			for groupID, selected := range environment.GroupIDs {
+				if selected && groupID != "" {
+					groupIDs = append(groupIDs, groupID)
 				}
+			}
+
+			sort.Strings(groupIDs)
+
+			groupNames := make([]string, 0, len(groupIDs))
+
+			for _, groupID := range groupIDs {
+				name := getGroupName(groupID)
+				if name == "" {
+					name = groupID
+				}
+
+				groupNames = append(groupNames, name)
 			}
 
 			groupDescription := "No groups assigned"
@@ -1325,7 +1440,7 @@ func showForm(
 	}
 
 	addEnvironmentButton := widget.NewButtonWithIcon(
-		"Add Environment",
+		"",
 		theme.ContentAddIcon(),
 		func() {
 			environmentDrafts = append(
@@ -1346,15 +1461,10 @@ func showForm(
 		nil,
 		nil,
 		addEnvironmentButton,
-		container.NewVBox(
-			widget.NewLabelWithStyle(
-				"Service Environments",
-				fyne.TextAlignLeading,
-				fyne.TextStyle{Bold: true},
-			),
-			widget.NewLabel(
-				"Each environment can have its own access groups.",
-			),
+		widget.NewLabelWithStyle(
+			"Environments",
+			fyne.TextAlignLeading,
+			fyne.TextStyle{Bold: true},
 		),
 	)
 
@@ -1368,17 +1478,6 @@ func showForm(
 		environmentScroll,
 	)
 
-	// Tabs
-
-	tabs := container.NewAppTabs(
-		container.NewTabItem("Access", groupContent),
-		container.NewTabItem("Environments", environmentContent),
-	)
-
-	tabs.SetTabLocation(container.TabLocationTop)
-
-	updateGroupList("")
-	updateGroupSummary()
 	updateEnvironmentList()
 
 	nameSection := container.NewVBox(
@@ -1388,7 +1487,6 @@ func showForm(
 			fyne.TextStyle{Bold: true},
 		),
 		nameEntry,
-		widget.NewSeparator(),
 	)
 
 	formContent := container.NewBorder(
@@ -1396,7 +1494,7 @@ func showForm(
 		nil,
 		nil,
 		nil,
-		tabs,
+		environmentContent,
 	)
 
 	formContainer := container.NewGridWrap(
@@ -1430,11 +1528,15 @@ func showForm(
 				return
 			}
 
-			if userGroupID != "" {
-				selectedGroups[userGroupID] = true
+			if len(environmentDrafts) == 0 {
+				dialog.ShowInformation(
+					"Invalid Service",
+					"At least one environment is required.",
+					window,
+				)
+				return
 			}
 
-			groupIDs := getSelectedGroupIDs()
 			environmentNames := make(map[string]bool)
 
 			for _, environment := range environmentDrafts {
@@ -1470,100 +1572,23 @@ func showForm(
 					)
 					return
 				}
-
-				for groupID, selected := range environment.GroupIDs {
-					if selected && !selectedGroups[groupID] {
-						dialog.ShowInformation(
-							"Invalid Environment",
-							"Environment groups must be selected from service groups.",
-							window,
-						)
-						return
-					}
-				}
 			}
 
 			currentService.Name = name
 
+			groupIDs := getEnvironmentGroupIDs()
+
 			if onSave != nil {
-				onSave(&currentService, groupIDs)
+				onSave(
+					&currentService,
+					groupIDs,
+					environmentDrafts,
+					existingEnvironments,
+				)
 			}
 		},
 		window,
 	)
-}
-
-func newLabelRow(
-	label string,
-	content fyne.CanvasObject,
-) fyne.CanvasObject {
-	return container.New(
-		&labelRowLayout{
-			labelWidth: 80,
-		},
-		widget.NewLabel(label),
-		content,
-	)
-}
-
-type labelRowLayout struct {
-	labelWidth float32
-}
-
-func (l *labelRowLayout) Layout(
-	objects []fyne.CanvasObject,
-	size fyne.Size,
-) {
-	if len(objects) < 2 {
-		return
-	}
-
-	label := objects[0]
-	content := objects[1]
-
-	label.Resize(
-		fyne.NewSize(
-			l.labelWidth,
-			size.Height,
-		),
-	)
-
-	label.Move(fyne.NewPos(0, 0))
-
-	content.Resize(
-		fyne.NewSize(
-			maxFloat32(0, size.Width-l.labelWidth),
-			size.Height,
-		),
-	)
-
-	content.Move(
-		fyne.NewPos(l.labelWidth, 0),
-	)
-}
-
-func (l *labelRowLayout) MinSize(
-	objects []fyne.CanvasObject,
-) fyne.Size {
-	if len(objects) < 2 {
-		return fyne.NewSize(0, 0)
-	}
-
-	labelMin := objects[0].MinSize()
-	contentMin := objects[1].MinSize()
-
-	return fyne.NewSize(
-		l.labelWidth+contentMin.Width,
-		maxFloat32(labelMin.Height, contentMin.Height),
-	)
-}
-
-func maxFloat32(a, b float32) float32 {
-	if a > b {
-		return a
-	}
-
-	return b
 }
 
 func runWithLoading(
