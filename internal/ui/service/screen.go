@@ -15,9 +15,10 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
-	variablesui "github.com/tacenva/tacenva-desktop/internal/ui/variables"
+
+	tacenvaentity "github.com/tacenva/tacenva-core/entity"
+	environmentui "github.com/tacenva/tacenva-desktop/internal/ui/environment"
 	"github.com/tacenva/tacenva-services/app"
 	environmentservice "github.com/tacenva/tacenva-services/app/environment"
 	serviceservice "github.com/tacenva/tacenva-services/app/service"
@@ -686,7 +687,7 @@ func New(
 				return
 			}
 
-			environments := make([]variablesui.Environment, 0)
+			environments := make([]environmentui.Environment, 0)
 
 			for _, environment := range loaded {
 				if environment.ServiceID != selectedService.ID {
@@ -695,7 +696,7 @@ func New(
 
 				environments = append(
 					environments,
-					variablesui.Environment{
+					environmentui.Environment{
 						ID:   environment.ID,
 						Name: environment.Name,
 					},
@@ -713,7 +714,7 @@ func New(
 					return
 				}
 
-				variablesScreen := variablesui.NewScreenWithEnvironments(
+				variablesScreen := environmentui.NewScreenWithEnvironments(
 					window,
 					environments,
 					context.IsRemote,
@@ -1081,24 +1082,46 @@ func showForm(
 	nameEntry.SetText(currentService.Name)
 	nameEntry.SetPlaceHolder("Enter service name")
 
-	environmentDrafts := make([]environmentDraft, 0, len(existingEnvironments))
+	environmentDrafts := make([]environmentDraft, 0)
 
-	for _, environment := range existingEnvironments {
-		draft := environmentDraft{
-			ID:       environment.ID,
-			Name:     environment.Name,
-			GroupIDs: make(map[string]bool),
+	if isEdit {
+		// Pertahankan Environment yang sudah ada.
+		for _, environment := range existingEnvironments {
+			draft := environmentDraft{
+				ID:       environment.ID,
+				Name:     environment.Name,
+				GroupIDs: make(map[string]bool),
+			}
+
+			for _, groupID := range environment.GroupIDs {
+				draft.GroupIDs[groupID] = true
+			}
+
+			// User's current group must always have access.
+			if userGroupID != "" {
+				draft.GroupIDs[userGroupID] = true
+			}
+
+			environmentDrafts = append(environmentDrafts, draft)
 		}
+	} else {
+		// Default environments for a new Service.
+		for _, name := range []string{
+			"Development",
+			"Staging",
+			"Production",
+		} {
+			groupIDs := make(map[string]bool)
 
-		for _, groupID := range environment.GroupIDs {
-			draft.GroupIDs[groupID] = true
+			if userGroupID != "" {
+				groupIDs[userGroupID] = true
+			}
+
+			environmentDrafts = append(environmentDrafts, environmentDraft{
+				Name:     name,
+				GroupIDs: groupIDs,
+			})
 		}
-
-		if userGroupID != "" {
-			draft.GroupIDs[userGroupID] = true
-		}
-
-		environmentDrafts = append(environmentDrafts, draft)
 	}
 
 	getEnvironmentGroupIDs := func() []string {
