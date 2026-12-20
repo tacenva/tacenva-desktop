@@ -41,6 +41,7 @@ func New(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
+	masterKey string,
 	coreService *coreApp.Services,
 	sotService *sourceoftruth.Service,
 ) *Screen {
@@ -71,6 +72,7 @@ func New(
 
 	allServices := make([]tacvarsentity.Service, 0)
 	filteredServices := make([]tacvarsentity.Service, 0)
+	environments := make([]tacvarsentity.Environment, 0)
 
 	var entryList *widget.List
 	var syncButton *widget.Button
@@ -188,6 +190,7 @@ func New(
 
 		go func() {
 			updatedServices, needSync, err := serviceService.List()
+			updatedEnvironments, _, environmentErr := environmentService.List()
 
 			fyne.Do(func() {
 				stateMu.Lock()
@@ -195,6 +198,7 @@ func New(
 				stateMu.Unlock()
 
 				if err != nil && updatedServices == nil {
+					applyService(allServices, false)
 					loadingView.Show(serviceContent)
 					updateActionStates()
 					dialog.ShowError(err, window)
@@ -202,10 +206,22 @@ func New(
 				}
 
 				applyService(updatedServices, needSync)
+
+				if environmentErr == nil {
+					environments = append(
+						[]tacvarsentity.Environment(nil),
+						updatedEnvironments...,
+					)
+				}
+
 				loadingView.Show(serviceContent)
 
 				if err != nil {
 					dialog.ShowError(err, window)
+				}
+
+				if environmentErr != nil {
+					dialog.ShowError(environmentErr, window)
 				}
 			})
 		}()
@@ -367,20 +383,15 @@ func New(
 				return
 			}
 
-			var environments []tacvarsentity.Environment
+			var existingEnvironments []tacvarsentity.Environment
 
 			if selectedService != nil {
-				loaded, _, err := environmentService.List()
-				if err != nil {
-					fyne.Do(func() {
-						dialog.ShowError(err, window)
-					})
-					return
-				}
-
-				for _, environment := range loaded {
+				for _, environment := range environments {
 					if environment.ServiceID == selectedService.ID {
-						environments = append(environments, environment)
+						existingEnvironments = append(
+							existingEnvironments,
+							environment,
+						)
 					}
 				}
 			}
@@ -392,7 +403,7 @@ func New(
 					userGroupID,
 					groups,
 					loadAccessGroups,
-					environments,
+					existingEnvironments,
 					onSave,
 				)
 			})
@@ -592,6 +603,7 @@ func New(
 									updated.ID,
 									existing,
 									drafts,
+									masterKey,
 								); err != nil {
 									errs = append(errs, err)
 								}
@@ -676,65 +688,79 @@ func New(
 
 		selectedService := filteredServices[id]
 
-		go func() {
-			loaded, _, err := environmentService.List()
+		serviceEnvironments := make([]environmentui.Environment, 0)
 
+		// debug.LogJSON("services", filteredServices)
+		// debug.LogJSON("environments", environments)
+
+		for _, environment := range environments {
+			if environment.ServiceID != selectedService.ID {
+				continue
+			}
+
+			unwrappedKey, err := context.SelectedSot.AccessGroup.KeyPair.Open(environment.WrappedKey)
 			if err != nil {
-				fyne.Do(func() {
-					dialog.ShowError(err, window)
-					entryList.UnselectAll()
-				})
+				dialog.ShowError(err, window)
+				entryList.UnselectAll()
 				return
 			}
 
-			environments := make([]environmentui.Environment, 0)
+			serviceEnvironments = append(
+				serviceEnvironments,
+				environmentui.Environment{
+					ID:           environment.ID,
+					Name:         environment.Name,
+					UnwrappedKey: unwrappedKey,
+				},
+			)
+		}
 
-			for _, environment := range loaded {
-				if environment.ServiceID != selectedService.ID {
-					continue
-				}
+		if len(serviceEnvironments) == 0 {
+			dialog.ShowInformation(
+				"No Environments",
+				"This Service does not have any environments.",
+				window,
+			)
+			entryList.UnselectAll()
+			return
+		}
 
-				environments = append(
-					environments,
-					environmentui.Environment{
-						ID:   environment.ID,
-						Name: environment.Name,
-					},
-				)
-			}
+		unwrappedServiceKey, err := context.SelectedSot.AccessGroup.KeyPair.Open(
+			selectedService.WrappedKey,
+		)
 
-			fyne.Do(func() {
-				if len(environments) == 0 {
-					dialog.ShowInformation(
-						"No Environments",
-						"This Service does not have any environments.",
-						window,
-					)
-					entryList.UnselectAll()
-					return
-				}
+		if err != nil {
+			dialog.ShowError(err, window)
+			entryList.UnselectAll()
+			return
+		}
 
-				variablesScreen := environmentui.NewScreenWithEnvironments(
-					window,
-					environments,
-					context.IsRemote,
-					func() {
-						content.Objects = []fyne.CanvasObject{
-							serviceContent,
-						}
-						content.Refresh()
-						entryList.UnselectAll()
-					},
-				)
-
+		variablesScreen := environmentui.NewScreenWithEnvironments(
+			window,
+			appDeps,
+			context,
+			environmentui.SelectedService{
+				ID:           selectedService.ID,
+				UnwrappedKey: unwrappedServiceKey,
+			},
+			serviceEnvironments,
+			coreService.EnvironmentKey,
+			coreService.EnvironmentValue,
+			func() {
 				content.Objects = []fyne.CanvasObject{
-					variablesScreen.Content(),
+					serviceContent,
 				}
 				content.Refresh()
+				entryList.UnselectAll()
+			},
+		)
 
-				variablesScreen.Show()
-			})
-		}()
+		content.Objects = []fyne.CanvasObject{
+			variablesScreen.Content(),
+		}
+		content.Refresh()
+
+		variablesScreen.Show()
 	}
 
 	if isWriter {
@@ -776,6 +802,7 @@ func New(
 									serviceID,
 									nil,
 									drafts,
+									masterKey,
 								); err != nil {
 									return fmt.Errorf(
 										"service created (%s), but some environments failed:\n%w",
@@ -919,6 +946,7 @@ func New(
 
 	go func() {
 		updatedServices, needSync, err := serviceService.List()
+		updatedEnvironments, _, environmentErr := environmentService.List()
 
 		fyne.Do(func() {
 			stateMu.Lock()
@@ -934,6 +962,16 @@ func New(
 			}
 
 			applyService(updatedServices, needSync)
+
+			if environmentErr != nil {
+				dialog.ShowError(environmentErr, window)
+			} else {
+				environments = append(
+					[]tacvarsentity.Environment(nil),
+					updatedEnvironments...,
+				)
+			}
+
 			loadingView.Show(serviceContent)
 
 			if err != nil {
@@ -952,6 +990,7 @@ func syncEnvironments(
 	serviceID string,
 	existing []tacvarsentity.Environment,
 	drafts []environmentDraft,
+	masterKey string,
 ) error {
 	var errs []error
 
@@ -978,6 +1017,7 @@ func syncEnvironments(
 				serviceID,
 				draft.Name,
 				groupIDs,
+				masterKey,
 			); err != nil {
 				errs = append(errs, fmt.Errorf(
 					"create environment %q: %w",
@@ -1016,7 +1056,7 @@ func syncEnvironments(
 		updated.Name = draft.Name
 		updated.GroupIDs = groupIDs
 
-		if err := environmentService.UpdateEnvironment(&updated); err != nil {
+		if err := environmentService.UpdateEnvironment(&updated, masterKey); err != nil {
 			errs = append(errs, fmt.Errorf(
 				"update environment %q: %w",
 				draft.Name,
@@ -1030,7 +1070,7 @@ func syncEnvironments(
 			continue
 		}
 
-		if err := environmentService.DeleteEnvironment(&original); err != nil {
+		if err := environmentService.DeleteEnvironment(&original, masterKey); err != nil {
 			errs = append(errs, fmt.Errorf(
 				"delete environment %q: %w",
 				original.Name,

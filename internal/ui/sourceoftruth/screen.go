@@ -214,6 +214,12 @@ func New(
 			"vault",
 		)
 
+		serviceDir := appDeps.Config.Path(
+			config.NodeDirName,
+			selectedSot.ID,
+			"service",
+		)
+
 		if nodeContext.IsRemote {
 			if err := tacpassService.Vault.Replica.SetConfig(
 				vaultDir,
@@ -221,8 +227,16 @@ func New(
 			); err != nil {
 				return nil, err
 			}
+
+			if err := tacvarsService.Service.Replica.SetConfig(
+				serviceDir,
+				masterKey,
+			); err != nil {
+				return nil, err
+			}
 		} else {
 			tacpassService.Vault.Sot.SetConfig(vaultDir)
+			tacvarsService.Service.Sot.SetConfig(serviceDir)
 		}
 
 		var nodeScreen *app.Screen

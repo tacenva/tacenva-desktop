@@ -1062,7 +1062,7 @@ func New(
 					}
 
 				} else if isInitialGroup {
-					selectedKeyPair = context.SelectedSot.AccessGroup.KeyPair
+					selectedKeyPair = &context.SelectedSot.Auth.KeyPairOfAccessUnit
 
 					navigationStack = append(
 						navigationStack,

@@ -2,9 +2,10 @@ package environment
 
 import (
 	"github.com/tacenva/tacenva-core/entity"
-	tacenvaentity "github.com/tacenva/tacenva-core/entity"
+	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
-	"github.com/tacenva/tacvars-core/servicerecord"
+	"github.com/tacenva/tacvars-core/environmentkey"
+	"github.com/tacenva/tacvars-core/environmentvalue"
 )
 
 func (s *Screen) environmentName(id string) string {
@@ -32,62 +33,56 @@ func operationValue(
 }
 
 func changedOperation(
-	current *tacenvaentity.SyncOperation,
-) *tacenvaentity.SyncOperation {
-	if current != nil &&
-		*current == tacenvaentity.OperationCreate {
+	current *entity.SyncOperation,
+) *entity.SyncOperation {
+	if current != nil && *current == entity.OperationCreate {
 		return current
 	}
 
-	operation := tacenvaentity.OperationUpdate
-	return &operation
+	return syncOperation(entity.OperationUpdate)
 }
 
-func isDeleted(item servicerecord.LocalItem) bool {
-	if item.EnvKey == nil {
-		return false
-	}
-
-	return item.Operation != nil &&
-		*item.Operation == tacenvaentity.OperationDelete
+func isDeleted(item environmentrecord.EnvironmentRecord) bool {
+	return item.KeyItem != nil &&
+		item.Operation != nil &&
+		*item.Operation == entity.OperationDelete
 }
 
-func newLocalItem() servicerecord.LocalItem {
-	return servicerecord.LocalItem{
-		EnvKey: &servicerecord.EnvKey{
-			EnvironmentKey: &tacvarsentity.EnvironmentKey{},
-			Operation:      syncOperation(entity.OperationCreate),
+func newLocalItem() environmentrecord.EnvironmentRecord {
+	return environmentrecord.EnvironmentRecord{
+		KeyItem: &environmentkey.KeyItem{
+			Operation: syncOperation(entity.OperationCreate),
 		},
-		Secrets: &map[servicerecord.EnvironmentID][]servicerecord.EnvVal{},
+		ValueItems: &map[environmentrecord.EnvironmentID]environmentvalue.ValueItem{},
 	}
 }
 
-func ensureItemEntity(item *servicerecord.LocalItem) {
+func ensureItemEntity(item *environmentrecord.EnvironmentRecord) {
 	if item == nil {
 		return
 	}
 
-	if item.EnvKey == nil {
-		item.EnvKey = &servicerecord.EnvKey{}
+	if item.KeyItem == nil {
+		item.KeyItem = &environmentkey.KeyItem{}
 	}
 
-	if item.EnvKey.EnvironmentKey == nil {
-		item.EnvKey.EnvironmentKey = &tacvarsentity.EnvironmentKey{}
+	if item.Object == nil {
+		item.Object = &tacvarsentity.EnvironmentKey{}
 	}
 }
 
-func itemOrder(item servicerecord.LocalItem) int {
-	if item.EnvKey != nil && item.EnvKey.EnvironmentKey != nil {
-		return item.EnvKey.EnvironmentKey.Order
+func itemOrder(item environmentrecord.EnvironmentRecord) int {
+	if item.Object != nil {
+		return item.Object.Order
 	}
 
 	return 0
 }
 
 func cloneItems(
-	items []servicerecord.LocalItem,
-) []servicerecord.LocalItem {
-	result := make([]servicerecord.LocalItem, len(items))
+	items []environmentrecord.EnvironmentRecord,
+) []environmentrecord.EnvironmentRecord {
+	result := make([]environmentrecord.EnvironmentRecord, len(items))
 
 	for i, item := range items {
 		result[i] = cloneItem(item)
@@ -96,80 +91,73 @@ func cloneItems(
 	return result
 }
 
-func cloneItem(item servicerecord.LocalItem) servicerecord.LocalItem {
+func cloneItem(
+	item environmentrecord.EnvironmentRecord,
+) environmentrecord.EnvironmentRecord {
 	result := item
 
-	if item.EnvKey != nil {
-		envKey := *item.EnvKey
+	if item.KeyItem != nil {
+		keyItem := *item.KeyItem
 
-		if item.EnvKey.EnvironmentKey != nil {
-			key := *item.EnvKey.EnvironmentKey
-			envKey.EnvironmentKey = &key
+		if item.Object != nil {
+			key := *item.Object
+			result.Object = &key
 		}
 
-		if item.EnvKey.Operation != nil {
-			operation := *item.EnvKey.Operation
-			envKey.Operation = &operation
+		if item.Operation != nil {
+			operation := *item.Operation
+			keyItem.Operation = &operation
 		}
 
-		result.EnvKey = &envKey
+		result.KeyItem = &keyItem
 	}
 
-	if item.Secrets != nil {
-		secrets := make(
-			map[servicerecord.EnvironmentID][]servicerecord.EnvVal,
-			len(*item.Secrets),
+	if item.ValueItems != nil {
+		values := make(
+			map[environmentrecord.EnvironmentID]environmentvalue.ValueItem,
+			len(*item.ValueItems),
 		)
 
-		for id, list := range *item.Secrets {
-			clonedList := make([]servicerecord.EnvVal, len(list))
+		for id, valueItem := range *item.ValueItems {
+			clonedValueItem := valueItem
 
-			for i, secret := range list {
-				clonedSecret := secret
-
-				if secret.EnvironmentValue != nil {
-					value := *secret.EnvironmentValue
-					clonedSecret.EnvironmentValue = &value
-				}
-
-				if secret.Operation != nil {
-					operation := *secret.Operation
-					clonedSecret.Operation = &operation
-				}
-
-				clonedList[i] = clonedSecret
+			if valueItem.Object != nil {
+				value := *valueItem.Object
+				clonedValueItem.Object = &value
 			}
 
-			secrets[id] = clonedList
+			if valueItem.Operation != nil {
+				operation := *valueItem.Operation
+				clonedValueItem.Operation = &operation
+			}
+
+			values[id] = clonedValueItem
 		}
 
-		result.Secrets = &secrets
+		result.ValueItems = &values
 	}
 
 	return result
 }
 
 func normalizeItems(
-	items []servicerecord.LocalItem,
-) []servicerecord.LocalItem {
-	result := make([]servicerecord.LocalItem, 0, len(items))
+	items []environmentrecord.EnvironmentRecord,
+) []environmentrecord.EnvironmentRecord {
+	result := make([]environmentrecord.EnvironmentRecord, 0, len(items))
 
 	for _, item := range items {
 		if isDeleted(item) {
 			continue
 		}
 
-		if item.EnvKey != nil {
+		if item.KeyItem != nil {
 			item.Operation = nil
 		}
 
-		if item.Secrets != nil && *item.Secrets != nil {
-			for environmentID, values := range *item.Secrets {
-				for i := range values {
-					values[i].Operation = nil
-				}
-
-				(*item.Secrets)[environmentID] = values
+		if item.ValueItems != nil {
+			for environmentID, valueItem := range *item.ValueItems {
+				valueItem.Operation = nil
+				(*item.ValueItems)[environmentID] = valueItem
 			}
 		}
 

@@ -85,6 +85,7 @@ func New(
 		window,
 		appDeps,
 		context,
+		masterKey,
 		tacvarsCoreService,
 		sotService,
 	)

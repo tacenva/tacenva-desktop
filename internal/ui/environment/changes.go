@@ -9,8 +9,9 @@ import (
 
 	"github.com/tacenva/tacenva-core/debug"
 	"github.com/tacenva/tacenva-core/entity"
+	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
-	"github.com/tacenva/tacvars-core/servicerecord"
+	"github.com/tacenva/tacvars-core/environmentvalue"
 )
 
 func (s *Screen) markDirty() {
@@ -31,23 +32,35 @@ func (s *Screen) hasChanges() bool {
 	return !equalItems(s.collectItems(), s.items)
 }
 
-func (s *Screen) collectItems() []servicerecord.LocalItem {
-	result := make([]servicerecord.LocalItem, 0, len(s.rows))
+func (s *Screen) collectItems() []environmentrecord.EnvironmentRecord {
+	result := make(
+		[]environmentrecord.EnvironmentRecord,
+		0,
+		len(s.rows),
+	)
 
 	order := 0
 
 	for _, row := range s.rows {
-		// Row kosong di bagian bawah bukan data.
+		if row == nil || row.keyEntry == nil {
+			continue
+		}
+
+		name := strings.TrimSpace(row.keyEntry.Text)
+
 		if row.isNew {
-			if strings.TrimSpace(row.keyEntry.Text) == "" {
+			if name == "" {
 				continue
 			}
 
 			item := newLocalItem()
-			item.Name = strings.TrimSpace(row.keyEntry.Text)
-			item.EnvKey.EnvironmentKey.Order = order
+			ensureItemEntity(&item)
+
+			item.Object.Name = name
+			item.Object.Order = order
 
 			s.updateSecrets(&item, row)
+
 			result = append(result, item)
 			order++
 			continue
@@ -60,20 +73,18 @@ func (s *Screen) collectItems() []servicerecord.LocalItem {
 			continue
 		}
 
-		name := strings.TrimSpace(row.keyEntry.Text)
-		if name == "" {
-			item.Name = ""
-			result = append(result, item)
-			continue
-		}
-
 		ensureItemEntity(&item)
 
-		nameChanged := name != row.item.Name
-		orderChanged := item.EnvKey.EnvironmentKey.Order != order
+		oldName := ""
+		if row.item.Object != nil {
+			oldName = row.item.Object.Name
+		}
 
-		item.Name = name
-		item.EnvKey.EnvironmentKey.Order = order
+		nameChanged := name != oldName
+		orderChanged := item.Object.Order != order
+
+		item.Object.Name = name
+		item.Object.Order = order
 
 		if nameChanged || orderChanged {
 			item.Operation = changedOperation(item.Operation)
@@ -89,67 +100,63 @@ func (s *Screen) collectItems() []servicerecord.LocalItem {
 }
 
 func (s *Screen) updateSecrets(
-	item *servicerecord.LocalItem,
+	item *environmentrecord.EnvironmentRecord,
 	row *variableRow,
 ) {
 	if item == nil || row == nil || isDeleted(*item) {
 		return
 	}
 
-	ensureSecrets(item)
+	ensureItemEntity(item)
+
+	if item.ValueItems == nil || *item.ValueItems == nil {
+		values := make(
+			map[environmentrecord.EnvironmentID]environmentvalue.ValueItem,
+		)
+		item.ValueItems = &values
+	}
 
 	for id, entry := range row.valueEntry {
 		if entry == nil {
 			continue
 		}
 
-		envID := servicerecord.EnvironmentID(id)
+		envID := environmentrecord.EnvironmentID(id)
 		value := entry.Text
-		list := (*item.Secrets)[envID]
 
-		found := false
+		valueItem, exists := (*item.ValueItems)[envID]
 
-		for i := range list {
-			secret := &list[i]
-
-			if secret.EnvironmentValue == nil ||
-				secret.EnvironmentKeyID != item.ID {
+		if exists && valueItem.Object != nil {
+			// Secret yang sudah dihapus tidak boleh dihidupkan kembali.
+			if valueItem.Operation != nil &&
+				*valueItem.Operation == entity.OperationDelete {
 				continue
 			}
 
-			// Secret yang sudah dihapus tidak boleh dihidupkan kembali
-			// hanya karena entry-nya masih ada di UI.
-			if secret.Operation != nil &&
-				*secret.Operation == entity.OperationDelete {
-				found = true
-				break
-			}
+			if valueItem.Object.Value != value {
+				valueItem.Object.Value = value
+				valueItem.Operation = changedOperation(valueItem.Operation)
 
-			if secret.Value != value {
-				secret.Value = value
-				secret.Operation = changedOperation(secret.Operation)
-
-				if secret.RenewalPeriod > 0 && value != "" {
-					secret.LastRenewedAt = time.Now()
+				if valueItem.Object.RenewalPeriod > 0 && value != "" {
+					valueItem.Object.LastRenewedAt = time.Now()
 				}
 			}
 
-			found = true
-			break
+			(*item.ValueItems)[envID] = valueItem
+			continue
 		}
 
-		if !found && value != "" {
-			list = append(list, servicerecord.EnvVal{
-				EnvironmentValue: &tacvarsentity.EnvironmentValue{
-					EnvironmentID:    id,
-					EnvironmentKeyID: item.ID,
-					Value:            value,
-				},
-				Operation: syncOperation(entity.OperationCreate),
-			})
+		if value == "" {
+			continue
 		}
 
-		(*item.Secrets)[envID] = list
+		(*item.ValueItems)[envID] = environmentvalue.ValueItem{
+			Object: &tacvarsentity.EnvironmentValue{
+				ID:    item.Object.ID,
+				Value: value,
+			},
+			Operation: syncOperation(entity.OperationCreate),
+		}
 	}
 }
 
@@ -163,14 +170,19 @@ func (s *Screen) saveChanges() {
 
 	debug.LogJSON("items before save", updated)
 
-	if s.onSave != nil {
-		if err := s.onSave(updated); err != nil {
-			dialog.ShowError(err, s.window)
-			return
-		}
+	if s.service == nil {
+		dialog.ShowError(
+			fmt.Errorf("environment record service is not configured"),
+			s.window,
+		)
+		return
 	}
 
-	// s.items = cloneItems(normalizeItems(updated))
+	if err := s.service.Save(&updated); err != nil {
+		dialog.ShowError(err, s.window)
+		return
+	}
+
 	s.items = normalizeItems(updated)
 	s.dirty = false
 
@@ -189,18 +201,26 @@ func (s *Screen) saveChanges() {
 }
 
 func equalItems(
-	a []servicerecord.LocalItem,
-	b []servicerecord.LocalItem,
+	a []environmentrecord.EnvironmentRecord,
+	b []environmentrecord.EnvironmentRecord,
 ) bool {
 	if len(a) != len(b) {
 		return false
 	}
 
 	for i := range a {
-		if a[i].ID != b[i].ID ||
-			a[i].Name != b[i].Name ||
-			itemOrder(a[i]) != itemOrder(b[i]) ||
-			operationValue(a[i].Operation) != operationValue(b[i].Operation) {
+		if a[i].Object == nil || b[i].Object == nil {
+			if a[i].Object != b[i].Object {
+				return false
+			}
+		} else if a[i].Object.ID != b[i].Object.ID ||
+			a[i].Object.Name != b[i].Object.Name ||
+			a[i].Object.Order != b[i].Object.Order {
+			return false
+		}
+
+		if operationValue(a[i].Operation) !=
+			operationValue(b[i].Operation) {
 			return false
 		}
 
@@ -213,46 +233,52 @@ func equalItems(
 }
 
 func equalSecrets(
-	a servicerecord.LocalItem,
-	b servicerecord.LocalItem,
+	a environmentrecord.EnvironmentRecord,
+	b environmentrecord.EnvironmentRecord,
 ) bool {
-	if a.Secrets == nil && b.Secrets == nil {
+	if a.ValueItems == nil && b.ValueItems == nil {
 		return true
 	}
 
-	if a.Secrets == nil || b.Secrets == nil {
+	if a.ValueItems == nil || b.ValueItems == nil {
 		return false
 	}
 
-	if len(*a.Secrets) != len(*b.Secrets) {
+	valuesA := *a.ValueItems
+	valuesB := *b.ValueItems
+
+	if len(valuesA) != len(valuesB) {
 		return false
 	}
 
-	for envID, secretsA := range *a.Secrets {
-		secretsB, exists := (*b.Secrets)[envID]
-
-		if !exists || len(secretsA) != len(secretsB) {
+	for envID, valueA := range valuesA {
+		valueB, exists := valuesB[envID]
+		if !exists {
 			return false
 		}
 
-		for i := range secretsA {
-			a := secretsA[i]
-			b := secretsB[i]
-
-			if a.ID != b.ID ||
-				a.Value != b.Value ||
-				a.RenewalPeriod != b.RenewalPeriod ||
-				!a.LastRenewedAt.Equal(b.LastRenewedAt) ||
-				operationValue(a.Operation) != operationValue(b.Operation) {
+		if valueA.Object == nil || valueB.Object == nil {
+			if valueA.Object != valueB.Object {
 				return false
 			}
+			continue
+		}
+
+		if valueA.Object.ID != valueB.Object.ID ||
+			valueA.Object.Value != valueB.Object.Value ||
+			valueA.Object.RenewalPeriod != valueB.Object.RenewalPeriod ||
+			!valueA.Object.LastRenewedAt.Equal(valueB.Object.LastRenewedAt) ||
+			operationValue(valueA.Operation) != operationValue(valueB.Operation) {
+			return false
 		}
 	}
 
 	return true
 }
 
-func validateItems(items []servicerecord.LocalItem) error {
+func validateItems(
+	items []environmentrecord.EnvironmentRecord,
+) error {
 	seen := make(map[string]bool)
 
 	for _, item := range items {
@@ -260,7 +286,11 @@ func validateItems(items []servicerecord.LocalItem) error {
 			continue
 		}
 
-		name := strings.TrimSpace(item.Name)
+		if item.Object == nil {
+			return fmt.Errorf("variable is invalid")
+		}
+
+		name := strings.TrimSpace(item.Object.Name)
 
 		if name == "" {
 			return fmt.Errorf("variable name cannot be empty")

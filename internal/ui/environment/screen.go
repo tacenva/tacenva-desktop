@@ -13,20 +13,30 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"github.com/tacenva/tacvars-core/servicerecord"
+	"github.com/tacenva/tacenva-services/app"
+	"github.com/tacenva/tacenva-services/app/environmentrecord"
+	"github.com/tacenva/tacvars-core/environmentkey"
+	"github.com/tacenva/tacvars-core/environmentvalue"
 )
 
 const localEnvironmentID = "local"
 
 type Environment struct {
-	ID   string
-	Name string
+	ID           string
+	Name         string
+	UnwrappedKey []byte
+}
+
+type SelectedService struct {
+	ID           string
+	UnwrappedKey []byte
 }
 
 type Screen struct {
-	window fyne.Window
-	onBack func()
-	onSave func([]servicerecord.LocalItem) error
+	window          fyne.Window
+	onBack          func()
+	service         *environmentrecord.Service
+	selectedService SelectedService
 
 	content          *fyne.Container
 	table            *fyne.Container
@@ -36,7 +46,7 @@ type Screen struct {
 	selectAllButton  *widget.Check
 
 	environments []Environment
-	items        []servicerecord.LocalItem
+	items        []environmentrecord.EnvironmentRecord
 	selected     []string
 	rows         []*variableRow
 	selectedRows map[*variableRow]bool
@@ -51,50 +61,39 @@ type Screen struct {
 
 func NewScreenWithEnvironments(
 	window fyne.Window,
+	appDeps *app.Deps,
+	context *app.Context,
+	selectedService SelectedService,
 	environments []Environment,
-	isRemote bool,
+	environmentkeyService *environmentkey.LocalService,
+	environmentvalueService *environmentvalue.LocalService,
 	onBack func(),
 ) *Screen {
-	normalized := make([]Environment, 0, len(environments)+1)
+	s := &Screen{
+		window:          window,
+		onBack:          onBack,
+		content:         container.NewMax(),
+		environments:    environments,
+		items:           []environmentrecord.EnvironmentRecord{},
+		selectedRows:    make(map[*variableRow]bool),
+		isRemote:        context.IsRemote,
+		selectedService: selectedService,
+		service: environmentrecord.NewService(
+			appDeps,
+			context,
+			environmentkeyService,
+			environmentvalueService,
+		),
+	}
 
 	for _, env := range environments {
 		if env.ID != localEnvironmentID {
-			normalized = append(normalized, env)
-		}
-	}
-
-	normalized = append(normalized, Environment{
-		ID:   localEnvironmentID,
-		Name: "Local",
-	})
-
-	screen := &Screen{
-		window:       window,
-		onBack:       onBack,
-		content:      container.NewMax(),
-		environments: normalized,
-		items:        []servicerecord.LocalItem{},
-		selectedRows: make(map[*variableRow]bool),
-		isRemote:     isRemote,
-	}
-
-	for _, env := range normalized {
-		if env.ID != localEnvironmentID {
-			screen.selected = []string{env.ID}
+			s.selected = []string{env.ID}
 			break
 		}
 	}
 
-	return screen
-}
-
-func (s *Screen) SetItems(items []servicerecord.LocalItem) {
-	s.items = cloneItems(items)
-	s.rows = nil
-}
-
-func (s *Screen) SetOnSave(fn func([]servicerecord.LocalItem) error) {
-	s.onSave = fn
+	return s
 }
 
 func (s *Screen) Content() fyne.CanvasObject {
@@ -102,7 +101,46 @@ func (s *Screen) Content() fyne.CanvasObject {
 }
 
 func (s *Screen) Show() {
+	if err := s.loadItems(); err != nil {
+		dialog.ShowError(err, s.window)
+		return
+	}
+
 	s.showVariables()
+}
+
+func (s *Screen) loadItems() error {
+	if s.service == nil {
+		return fmt.Errorf("environment record service is not configured")
+	}
+
+	accessKeys := make(environmentrecord.EnvironmentAccessKeys, len(s.environments))
+	environmentIDs := make([]string, 0, len(s.environments))
+
+	for _, env := range s.environments {
+		accessKeys[env.ID] = env.UnwrappedKey
+		environmentIDs = append(environmentIDs, env.ID)
+	}
+
+	if err := s.service.SetConfig(
+		s.selectedService.ID,
+		string(s.selectedService.UnwrappedKey),
+		accessKeys,
+	); err != nil {
+		return err
+	}
+
+	items, _, err := s.service.GetEnvironmentRecords(environmentIDs)
+	if err != nil {
+		return err
+	}
+
+	s.items = cloneItems(items)
+	s.rows = nil
+	s.selectedRows = make(map[*variableRow]bool)
+	s.dirty = false
+
+	return nil
 }
 
 func (s *Screen) visibleEnvironmentIDs() []string {
@@ -128,19 +166,18 @@ func (s *Screen) selectedEnvironmentNames() string {
 }
 
 func (s *Screen) showEnvironmentPicker() {
-	selected := make(map[string]bool)
+	selected := make(map[string]bool, len(s.selected))
+	checks := make(map[string]*widget.Check, len(s.environments))
 
 	for _, id := range s.selected {
 		selected[id] = true
 	}
 
-	checks := make(map[string]*widget.Check)
 	list := container.NewVBox()
 	countLabel := widget.NewLabel("0 of 2 environments selected")
 
 	updateSelection := func() {
 		count := 0
-
 		for _, checked := range selected {
 			if checked {
 				count++
@@ -155,9 +192,10 @@ func (s *Screen) showEnvironmentPicker() {
 			}
 		}
 
-		countLabel.SetText(
-			fmt.Sprintf("%d of 2 environments selected", count),
-		)
+		countLabel.SetText(fmt.Sprintf(
+			"%d of 2 environments selected",
+			count,
+		))
 	}
 
 	for _, env := range s.environments {
@@ -171,7 +209,6 @@ func (s *Screen) showEnvironmentPicker() {
 		check.OnChanged = func(checked bool) {
 			if checked {
 				count := 0
-
 				for _, value := range selected {
 					if value {
 						count++
@@ -221,7 +258,6 @@ func (s *Screen) showEnvironmentPicker() {
 			}
 
 			newSelected := make([]string, 0, 2)
-
 			for _, env := range s.environments {
 				if env.ID != localEnvironmentID && selected[env.ID] {
 					newSelected = append(newSelected, env.ID)
@@ -274,16 +310,11 @@ func (s *Screen) showVariables() {
 		fyne.TextStyle{Bold: true},
 	)
 
-	changeButton := widget.NewButton(
-		"Show Environments",
-		s.showEnvironmentPicker,
-	)
-
 	header := container.NewBorder(
 		nil,
 		nil,
 		container.NewHBox(backButton, title),
-		changeButton,
+		widget.NewButton("Show Environments", s.showEnvironmentPicker),
 	)
 
 	selectedLabel := widget.NewLabel(s.selectedEnvironmentNames())
@@ -312,25 +343,6 @@ func (s *Screen) showVariables() {
 
 	s.selectionActions = container.NewHBox()
 
-	var environmentActions fyne.CanvasObject
-
-	if s.isRemote {
-		syncButton := widget.NewButtonWithIcon(
-			"Sync",
-			theme.ViewRefreshIcon(),
-			func() {},
-		)
-		syncButton.Importance = widget.LowImportance
-		environmentActions = syncButton
-	} else {
-		reloadButton := widget.NewButtonWithIcon(
-			"Reload",
-			theme.ViewRefreshIcon(),
-			func() {},
-		)
-		environmentActions = reloadButton
-	}
-
 	envFileButton := widget.NewButtonWithIcon(
 		"Env File",
 		theme.FileIcon(),
@@ -342,7 +354,10 @@ func (s *Screen) showVariables() {
 		nil,
 		nil,
 		searchButton,
-		container.NewHBox(environmentActions, envFileButton),
+		container.NewHBox(
+			s.environmentRefreshButton(),
+			envFileButton,
+		),
 		s.searchEntry,
 	)
 
@@ -357,12 +372,7 @@ func (s *Screen) showVariables() {
 
 	s.saveButton = widget.NewButton("Save Changes", s.saveChanges)
 	s.saveButton.Importance = widget.HighImportance
-
-	if s.dirty {
-		s.saveButton.Enable()
-	} else {
-		s.saveButton.Disable()
-	}
+	s.updateSaveButton()
 
 	footer := container.NewHBox(
 		layout.NewSpacer(),
@@ -387,23 +397,90 @@ func (s *Screen) showVariables() {
 	s.content.Objects = []fyne.CanvasObject{
 		container.NewBorder(header, nil, nil, nil, body),
 	}
-
 	s.content.Refresh()
 }
 
-func (s *Screen) initializeRows() {
-	s.rows = make([]*variableRow, 0, len(s.items)+1)
-	s.selectedRows = make(map[*variableRow]bool)
+func (s *Screen) environmentRefreshButton() fyne.CanvasObject {
+	label := "Sync"
+	action := func() {}
 
+	if !s.isRemote {
+		label = "Reload"
+		action = s.reloadItems
+	}
+
+	button := widget.NewButtonWithIcon(
+		label,
+		theme.ViewRefreshIcon(),
+		action,
+	)
+	button.Importance = widget.LowImportance
+
+	return button
+}
+
+func (s *Screen) updateSaveButton() {
+	if s.saveButton == nil {
+		return
+	}
+
+	if s.dirty {
+		s.saveButton.Enable()
+	} else {
+		s.saveButton.Disable()
+	}
+}
+
+func (s *Screen) reloadItems() {
+	if !s.hasChanges() {
+		s.performReload()
+		return
+	}
+
+	dialog.ShowConfirm(
+		"Discard Changes?",
+		"Reloading will discard all unsaved changes. Continue?",
+		func(confirm bool) {
+			if confirm {
+				s.performReload()
+			}
+		},
+		s.window,
+	)
+}
+
+func (s *Screen) performReload() {
+	if err := s.loadItems(); err != nil {
+		dialog.ShowError(err, s.window)
+		return
+	}
+
+	s.showVariables()
+}
+
+func itemName(item environmentrecord.EnvironmentRecord) string {
+	if item.Object == nil {
+		return ""
+	}
+
+	return item.Object.Name
+}
+
+func (s *Screen) initializeRows() {
 	items := cloneItems(s.items)
 
 	sort.SliceStable(items, func(i, j int) bool {
-		if itemOrder(items[i]) == itemOrder(items[j]) {
-			return items[i].Name < items[j].Name
+		orderI, orderJ := itemOrder(items[i]), itemOrder(items[j])
+
+		if orderI != orderJ {
+			return orderI < orderJ
 		}
 
-		return itemOrder(items[i]) < itemOrder(items[j])
+		return itemName(items[i]) < itemName(items[j])
 	})
+
+	s.rows = make([]*variableRow, 0, len(items)+1)
+	s.selectedRows = make(map[*variableRow]bool)
 
 	for _, item := range items {
 		s.rows = append(s.rows, s.newRow(item, false))
@@ -411,30 +488,30 @@ func (s *Screen) initializeRows() {
 
 	s.rows = append(
 		s.rows,
-		s.newRow(servicerecord.LocalItem{}, true),
+		s.newRow(environmentrecord.EnvironmentRecord{}, true),
 	)
 }
 
 func (s *Screen) showEnvActions() {
 	options := make([]string, 0, len(s.environments))
-	environmentIDs := make(map[string]string)
+	environmentIDs := make(map[string]string, len(s.environments))
+	selectedName := ""
 
 	for _, env := range s.environments {
 		options = append(options, env.Name)
 		environmentIDs[env.Name] = env.ID
+
+		if len(s.selected) > 0 && env.ID == s.selected[0] {
+			selectedName = env.Name
+		}
 	}
 
 	if len(options) == 0 {
 		return
 	}
 
-	selectedName := options[0]
-
-	for _, env := range s.environments {
-		if len(s.selected) > 0 && env.ID == s.selected[0] {
-			selectedName = env.Name
-			break
-		}
+	if selectedName == "" {
+		selectedName = options[0]
 	}
 
 	environmentSelect := widget.NewSelect(options, func(value string) {
@@ -444,35 +521,39 @@ func (s *Screen) showEnvActions() {
 
 	var envDialog dialog.Dialog
 
-	importButton := widget.NewButtonWithIcon(
+	makeActionButton := func(
+		label string,
+		icon fyne.Resource,
+		importance widget.Importance,
+		action func(string),
+	) *widget.Button {
+		button := widget.NewButtonWithIcon(label, icon, func() {
+			id, ok := environmentIDs[selectedName]
+			if !ok {
+				return
+			}
+
+			envDialog.Hide()
+			action(id)
+		})
+		button.Importance = importance
+
+		return button
+	}
+
+	importButton := makeActionButton(
 		"Import",
 		theme.UploadIcon(),
-		func() {
-			id, exists := environmentIDs[selectedName]
-			if !exists {
-				return
-			}
-
-			envDialog.Hide()
-			s.importEnv(id)
-		},
+		widget.HighImportance,
+		s.importEnv,
 	)
-	importButton.Importance = widget.HighImportance
 
-	exportButton := widget.NewButtonWithIcon(
+	exportButton := makeActionButton(
 		"Export",
 		theme.DownloadIcon(),
-		func() {
-			id, exists := environmentIDs[selectedName]
-			if !exists {
-				return
-			}
-
-			envDialog.Hide()
-			s.exportEnv(id)
-		},
+		widget.LowImportance,
+		s.exportEnv,
 	)
-	exportButton.Importance = widget.LowImportance
 
 	content := container.NewVBox(
 		widget.NewLabel("Target Environment"),
@@ -481,15 +562,13 @@ func (s *Screen) showEnvActions() {
 		container.NewGridWithColumns(2, importButton, exportButton),
 	)
 
-	wideContent := container.NewGridWrap(
-		fyne.NewSize(420, 220),
-		container.NewPadded(content),
-	)
-
 	envDialog = dialog.NewCustom(
 		"Environment File",
 		"Close",
-		wideContent,
+		container.NewGridWrap(
+			fyne.NewSize(420, 220),
+			container.NewPadded(content),
+		),
 		s.window,
 	)
 

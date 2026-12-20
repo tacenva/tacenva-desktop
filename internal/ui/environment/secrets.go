@@ -11,40 +11,34 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/tacenva/tacenva-core/entity"
+	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
-	"github.com/tacenva/tacvars-core/servicerecord"
+	"github.com/tacenva/tacvars-core/environmentvalue"
 )
 
 func (s *Screen) secretValue(
-	item servicerecord.LocalItem,
+	item environmentrecord.EnvironmentRecord,
 	environmentID string,
 ) string {
-	if item.Secrets == nil || *item.Secrets == nil {
+	if item.ValueItems == nil || *item.ValueItems == nil {
 		return ""
 	}
 
-	secrets := (*item.Secrets)[servicerecord.EnvironmentID(environmentID)]
-
-	for _, secret := range secrets {
-		if secret.EnvironmentValue == nil {
-			continue
-		}
-
-		if secret.EnvironmentKeyID == item.ID {
-			if secret.Operation != nil &&
-				*secret.Operation == entity.OperationDelete {
-				return ""
-			}
-
-			return secret.Value
-		}
+	valueItem, exists := (*item.ValueItems)[environmentID]
+	if !exists || valueItem.Object == nil {
+		return ""
 	}
 
-	return ""
+	if valueItem.Operation != nil &&
+		*valueItem.Operation == entity.OperationDelete {
+		return ""
+	}
+
+	return valueItem.Object.Value
 }
 
 func (s *Screen) setSecretValue(
-	item *servicerecord.LocalItem,
+	item *environmentrecord.EnvironmentRecord,
 	environmentID string,
 	value string,
 ) {
@@ -53,36 +47,28 @@ func (s *Screen) setSecretValue(
 	}
 
 	ensureItemEntity(item)
-	ensureSecrets(item)
+	ensureValueItems(item)
 
-	envID := servicerecord.EnvironmentID(environmentID)
-	list := (*item.Secrets)[envID]
+	valueItem, exists := (*item.ValueItems)[environmentID]
 
-	for i := range list {
-		secret := &list[i]
-
-		if secret.EnvironmentValue == nil ||
-			secret.EnvironmentKeyID != item.ID {
-			continue
-		}
-
-		if secret.Operation != nil &&
-			*secret.Operation == entity.OperationDelete {
-			continue
-		}
-
-		if secret.Value == value {
+	if exists && valueItem.Object != nil {
+		if valueItem.Operation != nil &&
+			*valueItem.Operation == entity.OperationDelete {
 			return
 		}
 
-		secret.Value = value
-		secret.Operation = changedOperation(secret.Operation)
-
-		if secret.RenewalPeriod > 0 && value != "" {
-			secret.LastRenewedAt = time.Now()
+		if valueItem.Object.Value == value {
+			return
 		}
 
-		(*item.Secrets)[envID] = list
+		valueItem.Object.Value = value
+		valueItem.Operation = changedOperation(valueItem.Operation)
+
+		if valueItem.Object.RenewalPeriod > 0 && value != "" {
+			valueItem.Object.LastRenewedAt = time.Now()
+		}
+
+		(*item.ValueItems)[environmentID] = valueItem
 		return
 	}
 
@@ -91,29 +77,25 @@ func (s *Screen) setSecretValue(
 		return
 	}
 
-	list = append(list, servicerecord.EnvVal{
-		EnvironmentValue: &tacvarsentity.EnvironmentValue{
-			EnvironmentID:    environmentID,
-			EnvironmentKeyID: item.ID,
-			Value:            value,
+	(*item.ValueItems)[environmentID] = environmentvalue.ValueItem{
+		Object: &tacvarsentity.EnvironmentValue{
+			Value: value,
 		},
 		Operation: syncOperation(entity.OperationCreate),
-	})
-
-	(*item.Secrets)[envID] = list
+	}
 }
 
-func ensureSecrets(item *servicerecord.LocalItem) {
-	if item.Secrets == nil {
-		secrets := make(
-			map[servicerecord.EnvironmentID][]servicerecord.EnvVal,
+func ensureValueItems(item *environmentrecord.EnvironmentRecord) {
+	if item.ValueItems == nil {
+		valueItems := make(
+			map[environmentrecord.EnvironmentID]environmentvalue.ValueItem,
 		)
-		item.Secrets = &secrets
+		item.ValueItems = &valueItems
 	}
 
-	if *item.Secrets == nil {
-		*item.Secrets = make(
-			map[servicerecord.EnvironmentID][]servicerecord.EnvVal,
+	if *item.ValueItems == nil {
+		*item.ValueItems = make(
+			map[environmentrecord.EnvironmentID]environmentvalue.ValueItem,
 		)
 	}
 }
@@ -122,27 +104,23 @@ func (s *Screen) renewalValue(
 	row *variableRow,
 	environmentID string,
 ) (tacvarsentity.EnvironmentValue, bool) {
-	if row.item.Secrets == nil || *row.item.Secrets == nil {
+	if row == nil ||
+		row.item.ValueItems == nil ||
+		*row.item.ValueItems == nil {
 		return tacvarsentity.EnvironmentValue{}, false
 	}
 
-	secrets := (*row.item.Secrets)[servicerecord.EnvironmentID(environmentID)]
-
-	for _, secret := range secrets {
-		if secret.EnvironmentValue == nil ||
-			secret.EnvironmentKeyID != row.item.ID {
-			continue
-		}
-
-		if secret.Operation != nil &&
-			*secret.Operation == entity.OperationDelete {
-			continue
-		}
-
-		return *secret.EnvironmentValue, true
+	valueItem, exists := (*row.item.ValueItems)[environmentID]
+	if !exists || valueItem.Object == nil {
+		return tacvarsentity.EnvironmentValue{}, false
 	}
 
-	return tacvarsentity.EnvironmentValue{}, false
+	if valueItem.Operation != nil &&
+		*valueItem.Operation == entity.OperationDelete {
+		return tacvarsentity.EnvironmentValue{}, false
+	}
+
+	return *valueItem.Object, true
 }
 
 func (s *Screen) setRenewalPeriod(
@@ -155,62 +133,50 @@ func (s *Screen) setRenewalPeriod(
 	}
 
 	ensureItemEntity(&row.item)
-	ensureSecrets(&row.item)
+	ensureValueItems(&row.item)
 
 	entry := row.valueEntry[environmentID]
 	if entry == nil {
 		return
 	}
 
-	envID := servicerecord.EnvironmentID(environmentID)
-	list := (*row.item.Secrets)[envID]
+	valueItem, exists := (*row.item.ValueItems)[environmentID]
 
-	for i := range list {
-		secret := &list[i]
-
-		if secret.EnvironmentValue == nil ||
-			secret.EnvironmentKeyID != row.item.ID {
-			continue
-		}
-
-		if secret.Operation != nil &&
-			*secret.Operation == entity.OperationDelete {
-			continue
-		}
-
-		if secret.RenewalPeriod == period {
+	if exists && valueItem.Object != nil {
+		if valueItem.Operation != nil &&
+			*valueItem.Operation == entity.OperationDelete {
 			return
 		}
 
-		secret.RenewalPeriod = period
-		secret.Operation = changedOperation(secret.Operation)
-
-		if period > 0 && secret.LastRenewedAt.IsZero() {
-			secret.LastRenewedAt = time.Now()
+		if valueItem.Object.RenewalPeriod == period {
+			return
 		}
 
-		(*row.item.Secrets)[envID] = list
+		valueItem.Object.RenewalPeriod = period
+		valueItem.Operation = changedOperation(valueItem.Operation)
+
+		if period > 0 && valueItem.Object.LastRenewedAt.IsZero() {
+			valueItem.Object.LastRenewedAt = time.Now()
+		}
+
+		(*row.item.ValueItems)[environmentID] = valueItem
 		return
 	}
 
 	// Renewal settings can exist even if the value is empty.
 	value := &tacvarsentity.EnvironmentValue{
-		EnvironmentID:    environmentID,
-		EnvironmentKeyID: row.item.ID,
-		Value:            entry.Text,
-		RenewalPeriod:    period,
+		Value:         entry.Text,
+		RenewalPeriod: period,
 	}
 
 	if period > 0 {
 		value.LastRenewedAt = time.Now()
 	}
 
-	list = append(list, servicerecord.EnvVal{
-		EnvironmentValue: value,
-		Operation:        syncOperation(entity.OperationCreate),
-	})
-
-	(*row.item.Secrets)[envID] = list
+	(*row.item.ValueItems)[environmentID] = environmentvalue.ValueItem{
+		Object:    value,
+		Operation: syncOperation(entity.OperationCreate),
+	}
 }
 
 func (s *Screen) showRenewalDialog(

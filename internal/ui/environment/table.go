@@ -11,7 +11,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"github.com/tacenva/tacvars-core/servicerecord"
+	"github.com/tacenva/tacenva-services/app/environmentrecord"
 )
 
 const (
@@ -21,7 +21,7 @@ const (
 )
 
 type variableRow struct {
-	item          servicerecord.LocalItem
+	item          environmentrecord.EnvironmentRecord
 	keyEntry      *widget.Entry
 	valueEntry    map[string]*widget.Entry
 	isNew         bool
@@ -112,8 +112,8 @@ func (s *Screen) syncRowsToItems() {
 		item := cloneItem(row.item)
 		ensureItemEntity(&item)
 
-		item.Name = strings.TrimSpace(row.keyEntry.Text)
-		item.EnvKey.EnvironmentKey.Order = index
+		item.Object.Name = strings.TrimSpace(row.keyEntry.Text)
+		item.Object.Order = index
 
 		s.updateSecrets(&item, row)
 		row.item = item
@@ -204,7 +204,7 @@ func (s *Screen) buildTable() {
 }
 
 func (s *Screen) newRow(
-	item servicerecord.LocalItem,
+	item environmentrecord.EnvironmentRecord,
 	isNew bool,
 ) *variableRow {
 	row := &variableRow{
@@ -214,8 +214,8 @@ func (s *Screen) newRow(
 		isNew:      isNew,
 	}
 
-	if !isNew {
-		row.keyEntry.SetText(row.item.Name)
+	if !isNew && row.item.Object != nil {
+		row.keyEntry.SetText(row.item.Object.Name)
 	}
 
 	row.keyEntry.SetPlaceHolder("Variable name")
@@ -355,7 +355,7 @@ func (s *Screen) promoteEmptyRow(row *variableRow) {
 
 	s.rows = append(
 		s.rows,
-		s.newRow(servicerecord.LocalItem{}, true),
+		s.newRow(environmentrecord.EnvironmentRecord{}, true),
 	)
 
 	s.buildTable()
@@ -498,7 +498,6 @@ func (s *Screen) moveRowBy(row *variableRow, steps int) {
 		active = append(active[:index], active[index+1:]...)
 	}
 
-	// Rebuild row order while keeping tombstones and the empty row.
 	ordered := make([]*variableRow, 0, len(s.rows))
 	activeIndex := 0
 
