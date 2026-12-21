@@ -718,6 +718,35 @@ func (s *Screen) moveRowBy(row *variableRow, steps int) {
 	}
 
 	s.rows = ordered
+
+	normalizeOrder(s.rows, min(index, target))
+
 	s.markDirty()
 	s.buildTable()
+}
+
+func normalizeOrder(rows []*variableRow, start int) {
+	order := 0
+
+	for _, row := range rows {
+		if row.isNew || isDeleted(row.item) {
+			continue
+		}
+
+		if order < start {
+			order++
+			continue
+		}
+
+		if row.item.Object.Order == order {
+			break
+		}
+
+		item := cloneItem(row.item)
+		ensureItemEntity(&item)
+		item.Object.Order = order
+		row.item = item
+
+		order++
+	}
 }
