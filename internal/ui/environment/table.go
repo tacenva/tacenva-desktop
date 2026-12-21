@@ -1,16 +1,20 @@
 package environment
 
 import (
+	"fmt"
 	"image/color"
+	"strconv"
 	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/tacenva/tacenva-core/util/credential"
 	"github.com/tacenva/tacenva-services/app/environmentrecord"
 )
 
@@ -76,29 +80,34 @@ func (h *rowDragHandle) Cursor() desktop.Cursor {
 }
 
 func (s *Screen) ensureVisibleEnvironmentEntries() {
+	environmentIDs := s.visibleEnvironmentIDs()
+
 	for _, row := range s.rows {
+		if row == nil {
+			continue
+		}
+
 		if row.valueEntry == nil {
 			row.valueEntry = make(map[string]*widget.Entry)
 		}
 
-		for _, id := range s.visibleEnvironmentIDs() {
+		for _, id := range environmentIDs {
 			if _, exists := row.valueEntry[id]; exists {
 				continue
 			}
 
-			environmentID := id
 			entry := widget.NewEntry()
 			entry.SetPlaceHolder("Value")
 
 			if !row.isNew {
-				entry.SetText(s.secretValue(row.item, environmentID))
+				entry.SetText(s.secretValue(row.item, id))
 			}
 
 			entry.OnChanged = func(string) {
 				s.markDirty()
 			}
 
-			row.valueEntry[environmentID] = entry
+			row.valueEntry[id] = entry
 		}
 	}
 }
@@ -256,13 +265,50 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 	for _, id := range environmentIDs {
 		environmentID := id
 
-		settingsButton := widget.NewButtonWithIcon(
+		// settingsMenu := fyne.NewMenu("",
+		// 	fyne.NewMenuItem("Generate Random Value", func() {
+		// 		s.generateRandomValue(row, environmentID)
+		// 	}),
+		// 	fyne.NewMenuItem("Generate with Options...", func() {
+		// 		s.showGenerateDialog(row, environmentID)
+		// 	}),
+		// 	fyne.NewMenuItem("Renewal Settings", func() {
+		// 		s.showRenewalDialog(row, environmentID)
+		// 	}),
+		// )
+
+		var settingsButton *widget.Button
+
+		settingsButton = widget.NewButtonWithIcon(
 			"",
 			theme.SettingsIcon(),
 			func() {
-				s.showRenewalDialog(row, environmentID)
+				settingsMenu := fyne.NewMenu("",
+					fyne.NewMenuItem("Generate Random Value", func() {
+						s.generateRandomValue(row, environmentID)
+					}),
+					fyne.NewMenuItem("Generate with Options...", func() {
+						s.showGenerateDialog(row, environmentID)
+					}),
+					fyne.NewMenuItemSeparator(),
+					fyne.NewMenuItem("Renewal Settings", func() {
+						s.showRenewalDialog(row, environmentID)
+					}),
+				)
+
+				popup := widget.NewPopUpMenu(
+					settingsMenu,
+					s.window.Canvas(),
+				)
+
+				position := fyne.CurrentApp().Driver().AbsolutePositionForObject(
+					settingsButton,
+				)
+
+				popup.ShowAtPosition(position)
 			},
 		)
+
 		settingsButton.Importance = widget.LowImportance
 		settingsButton.Resize(fyne.NewSize(28, 28))
 
@@ -343,6 +389,167 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 	)
 
 	return container.NewBorder(indicator, nil, nil, nil, rowContent)
+}
+
+const defaultRandomTokenSize uint = 32
+
+const maxRandomTokenSize uint = 4096
+
+func (s *Screen) generateRandomValue(
+	row *variableRow,
+	environmentID string,
+) {
+	if row == nil {
+		return
+	}
+
+	entry := row.valueEntry[environmentID]
+	if entry == nil {
+		return
+	}
+
+	value, err := credential.Generate(defaultRandomTokenSize)
+	if err != nil {
+		dialog.ShowError(err, s.window)
+		return
+	}
+
+	s.applyGeneratedValue(row, environmentID, value)
+}
+
+func (s *Screen) showGenerateDialog(
+	row *variableRow,
+	environmentID string,
+) {
+	if row == nil || row.valueEntry[environmentID] == nil {
+		return
+	}
+
+	sizeEntry := widget.NewEntry()
+	sizeEntry.SetText(strconv.Itoa(int(defaultRandomTokenSize)))
+
+	valueEntry := widget.NewEntry()
+	valueEntry.SetPlaceHolder("Generated value")
+	// valueEntry.SetReadOnly(true)
+
+	regenerateButton := widget.NewButton(
+		"Regenerate",
+		nil,
+	)
+
+	generate := func() error {
+		size, err := strconv.ParseUint(
+			strings.TrimSpace(sizeEntry.Text),
+			10,
+			32,
+		)
+		if err != nil || size == 0 || size > uint64(maxRandomTokenSize) {
+			return fmt.Errorf(
+				"random byte size must be between 1 and %d",
+				maxRandomTokenSize,
+			)
+		}
+
+		value, err := credential.Generate(uint(size))
+		if err != nil {
+			return err
+		}
+
+		valueEntry.SetText(value)
+		return nil
+	}
+
+	regenerateButton.OnTapped = func() {
+		if err := generate(); err != nil {
+			dialog.ShowError(err, s.window)
+		}
+	}
+
+	if err := generate(); err != nil {
+		dialog.ShowError(err, s.window)
+		return
+	}
+
+	sizeContainer := container.NewBorder(
+		nil,
+		nil,
+		nil,
+		widget.NewLabel("bytes"),
+		sizeEntry,
+	)
+
+	valueContainer := container.NewBorder(
+		nil,
+		nil,
+		nil,
+		regenerateButton,
+		valueEntry,
+	)
+
+	form := widget.NewForm(
+		widget.NewFormItem("Random Bytes", sizeContainer),
+		widget.NewFormItem("Preview", valueContainer),
+	)
+
+	content := container.NewGridWrap(
+		fyne.NewSize(440, 150),
+		form,
+	)
+
+	dialog.ShowCustomConfirm(
+		"Generate Random Value",
+		"Use Value",
+		"Cancel",
+		content,
+		func(ok bool) {
+			if !ok {
+				return
+			}
+
+			s.applyGeneratedValue(
+				row,
+				environmentID,
+				valueEntry.Text,
+			)
+		},
+		s.window,
+	)
+}
+
+func (s *Screen) applyGeneratedValue(
+	row *variableRow,
+	environmentID string,
+	value string,
+) {
+	if row == nil {
+		return
+	}
+
+	entry := row.valueEntry[environmentID]
+	if entry == nil {
+		return
+	}
+
+	apply := func() {
+		entry.SetText(value)
+		s.markDirty()
+	}
+
+	if entry.Text == "" {
+		apply()
+		return
+	}
+
+	dialog.ShowConfirm(
+		"Replace Value?",
+		"The existing value will be replaced. This action cannot be undone.",
+		func(confirm bool) {
+			if confirm {
+				apply()
+			}
+		},
+		s.window,
+	)
 }
 
 func (s *Screen) promoteEmptyRow(row *variableRow) {
@@ -491,12 +698,11 @@ func (s *Screen) moveRowBy(row *variableRow, steps int) {
 		return
 	}
 
-	active = append(active[:target], append([]*variableRow{row}, active[target:]...)...)
-	if target < index {
-		active = append(active[:index+1], active[index+2:]...)
-	} else {
-		active = append(active[:index], active[index+1:]...)
-	}
+	active = append(active[:index], active[index+1:]...)
+
+	active = append(active, nil)
+	copy(active[target+1:], active[target:])
+	active[target] = row
 
 	ordered := make([]*variableRow, 0, len(s.rows))
 	activeIndex := 0

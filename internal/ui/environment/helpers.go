@@ -9,6 +9,10 @@ import (
 )
 
 func (s *Screen) environmentName(id string) string {
+	if id == string(environmentrecord.LocalEnvironmentID) {
+		return "Local"
+	}
+
 	for _, env := range s.environments {
 		if env.ID == id {
 			return env.Name

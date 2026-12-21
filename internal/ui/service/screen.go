@@ -186,6 +186,11 @@ func New(
 		listLoading = true
 		stateMu.Unlock()
 
+		content.Objects = []fyne.CanvasObject{
+			loadingView.Content,
+		}
+		content.Refresh()
+
 		updateActionStates()
 
 		go func() {
@@ -199,7 +204,12 @@ func New(
 
 				if err != nil && updatedServices == nil {
 					applyService(allServices, false)
-					loadingView.Show(serviceContent)
+
+					content.Objects = []fyne.CanvasObject{
+						serviceContent,
+					}
+					content.Refresh()
+
 					updateActionStates()
 					dialog.ShowError(err, window)
 					return
@@ -214,7 +224,10 @@ func New(
 					)
 				}
 
-				loadingView.Show(serviceContent)
+				content.Objects = []fyne.CanvasObject{
+					serviceContent,
+				}
+				content.Refresh()
 
 				if err != nil {
 					dialog.ShowError(err, window)
@@ -651,14 +664,62 @@ func New(
 						}
 
 						runOperation(
-							"Deleting Service...",
+							"Deleting Service and Environments...",
 							func() error {
-								return serviceService.DeleteService(&selected)
+								latestEnvironments, _, err := environmentService.List()
+								if err != nil {
+									return fmt.Errorf("list environments: %w", err)
+								}
+
+								serviceEnvironments := make(
+									[]tacvarsentity.Environment,
+									0,
+								)
+
+								for _, environment := range latestEnvironments {
+									if environment.ServiceID == selected.ID {
+										serviceEnvironments = append(
+											serviceEnvironments,
+											environment,
+										)
+									}
+								}
+
+								if err := syncEnvironments(
+									environmentService,
+									selected.ID,
+									serviceEnvironments,
+									nil,
+									masterKey,
+								); err != nil {
+									return fmt.Errorf(
+										"delete service environments: %w",
+										err,
+									)
+								}
+
+								if err := environmentService.DeleteEnvironment(
+									selected.ID,
+									nil,
+									true,
+									masterKey,
+								); err != nil {
+									return fmt.Errorf(
+										"delete local environment: %w",
+										err,
+									)
+								}
+
+								if err := serviceService.DeleteService(&selected); err != nil {
+									return fmt.Errorf("delete service: %w", err)
+								}
+
+								return nil
 							},
 							func() {
 								dialog.ShowInformation(
 									"Success",
-									"Service successfully deleted.",
+									"Service and all its environments successfully deleted.",
 									window,
 								)
 
@@ -675,7 +736,6 @@ func New(
 		},
 	)
 
-	// Klik Service untuk membuka Variables Screen.
 	entryList.OnSelected = func(id widget.ListItemID) {
 		if id < 0 || id >= len(filteredServices) {
 			return
@@ -735,10 +795,13 @@ func New(
 			return
 		}
 
+		variablesLoadingView := loading.New("Loading variables...")
+
 		variablesScreen := environmentui.NewScreenWithEnvironments(
 			window,
 			appDeps,
 			context,
+			masterKey,
 			environmentui.SelectedService{
 				ID:           selectedService.ID,
 				UnwrappedKey: unwrappedServiceKey,
@@ -751,8 +814,10 @@ func New(
 					serviceContent,
 				}
 				content.Refresh()
+
 				entryList.UnselectAll()
 			},
+			variablesLoadingView,
 		)
 
 		content.Objects = []fyne.CanvasObject{
@@ -791,8 +856,19 @@ func New(
 									groupIDs,
 								)
 								if err != nil {
+									return fmt.Errorf("create service: %w", err)
+								}
+
+								if err := environmentService.CreateEnvironment(
+									serviceID,
+									"",
+									nil,
+									true,
+									masterKey,
+								); err != nil {
 									return fmt.Errorf(
-										"create service: %w",
+										"service created (%s), but failed to create local environment: %w",
+										serviceID,
 										err,
 									)
 								}
@@ -805,7 +881,7 @@ func New(
 									masterKey,
 								); err != nil {
 									return fmt.Errorf(
-										"service created (%s), but some environments failed:\n%w",
+										"service and local environment created (%s), but some environments failed: %w",
 										serviceID,
 										err,
 									)
@@ -955,9 +1031,16 @@ func New(
 
 			if err != nil && updatedServices == nil {
 				applyService(allServices, false)
-				loadingView.Show(serviceContent)
-				updateActionStates()
+
 				dialog.ShowError(err, window)
+
+				// Tetap tampilkan halaman Service.
+				content.Objects = []fyne.CanvasObject{
+					serviceContent,
+				}
+				content.Refresh()
+
+				updateActionStates()
 				return
 			}
 
@@ -972,7 +1055,10 @@ func New(
 				)
 			}
 
-			loadingView.Show(serviceContent)
+			content.Objects = []fyne.CanvasObject{
+				serviceContent,
+			}
+			content.Refresh()
 
 			if err != nil {
 				dialog.ShowError(err, window)
@@ -1017,6 +1103,7 @@ func syncEnvironments(
 				serviceID,
 				draft.Name,
 				groupIDs,
+				false,
 				masterKey,
 			); err != nil {
 				errs = append(errs, fmt.Errorf(
@@ -1070,7 +1157,7 @@ func syncEnvironments(
 			continue
 		}
 
-		if err := environmentService.DeleteEnvironment(&original, masterKey); err != nil {
+		if err := environmentService.DeleteEnvironment(serviceID, &original, false, masterKey); err != nil {
 			errs = append(errs, fmt.Errorf(
 				"delete environment %q: %w",
 				original.Name,

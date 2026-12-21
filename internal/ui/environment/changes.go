@@ -7,7 +7,6 @@ import (
 
 	"fyne.io/fyne/v2/dialog"
 
-	"github.com/tacenva/tacenva-core/debug"
 	"github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
@@ -29,7 +28,20 @@ func (s *Screen) markDirty() {
 }
 
 func (s *Screen) hasChanges() bool {
-	return !equalItems(s.collectItems(), s.items)
+	current := s.collectItems()
+	changed := !equalItems(current, s.items)
+
+	// if changed {
+	// 	for i, item := range current {
+	// 		debug.LogJSON(fmt.Sprintf("current[%d]", i), item)
+	// 	}
+
+	// 	for i, item := range s.items {
+	// 		debug.LogJSON(fmt.Sprintf("baseline[%d]", i), item)
+	// 	}
+	// }
+
+	return changed
 }
 
 func (s *Screen) collectItems() []environmentrecord.EnvironmentRecord {
@@ -168,7 +180,7 @@ func (s *Screen) saveChanges() {
 		return
 	}
 
-	debug.LogJSON("items before save", updated)
+	// debug.LogJSON("items before save", updated)
 
 	if s.service == nil {
 		dialog.ShowError(
@@ -186,7 +198,7 @@ func (s *Screen) saveChanges() {
 	s.items = normalizeItems(updated)
 	s.dirty = false
 
-	debug.LogJSON("items after save", s.items)
+	// debug.LogJSON("items after save", s.items)
 
 	s.rows = nil
 	s.selectedRows = make(map[*variableRow]bool)
@@ -236,16 +248,16 @@ func equalSecrets(
 	a environmentrecord.EnvironmentRecord,
 	b environmentrecord.EnvironmentRecord,
 ) bool {
-	if a.ValueItems == nil && b.ValueItems == nil {
-		return true
+	var valuesA map[environmentrecord.EnvironmentID]environmentvalue.ValueItem
+	var valuesB map[environmentrecord.EnvironmentID]environmentvalue.ValueItem
+
+	if a.ValueItems != nil {
+		valuesA = *a.ValueItems
 	}
 
-	if a.ValueItems == nil || b.ValueItems == nil {
-		return false
+	if b.ValueItems != nil {
+		valuesB = *b.ValueItems
 	}
-
-	valuesA := *a.ValueItems
-	valuesB := *b.ValueItems
 
 	if len(valuesA) != len(valuesB) {
 		return false

@@ -13,13 +13,12 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
 	"github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	"github.com/tacenva/tacvars-core/environmentkey"
 	"github.com/tacenva/tacvars-core/environmentvalue"
 )
-
-const localEnvironmentID = "local"
 
 type Environment struct {
 	ID           string
@@ -38,6 +37,7 @@ type Screen struct {
 	service         *environmentrecord.Service
 	selectedService SelectedService
 
+	root             *fyne.Container
 	content          *fyne.Container
 	table            *fyne.Container
 	searchEntry      *widget.Entry
@@ -57,21 +57,26 @@ type Screen struct {
 	dropIndicators []*canvas.Rectangle
 	draggedRow     *variableRow
 	dragTarget     int
+
+	loadingView *loading.View
 }
 
 func NewScreenWithEnvironments(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
+	masterKey string,
 	selectedService SelectedService,
 	environments []Environment,
 	environmentkeyService *environmentkey.LocalService,
 	environmentvalueService *environmentvalue.LocalService,
 	onBack func(),
+	loadingView *loading.View,
 ) *Screen {
 	s := &Screen{
 		window:          window,
 		onBack:          onBack,
+		root:            container.NewMax(loadingView.Content),
 		content:         container.NewMax(),
 		environments:    environments,
 		items:           []environmentrecord.EnvironmentRecord{},
@@ -83,30 +88,52 @@ func NewScreenWithEnvironments(
 			context,
 			environmentkeyService,
 			environmentvalueService,
+			masterKey,
 		),
+		loadingView: loadingView,
 	}
 
-	for _, env := range environments {
-		if env.ID != localEnvironmentID {
-			s.selected = []string{env.ID}
-			break
-		}
+	if len(environments) > 0 {
+		s.selected = []string{environments[0].ID}
 	}
 
 	return s
 }
 
 func (s *Screen) Content() fyne.CanvasObject {
-	return s.content
+	return s.root
 }
 
 func (s *Screen) Show() {
-	if err := s.loadItems(); err != nil {
-		dialog.ShowError(err, s.window)
-		return
+	s.root.Objects = []fyne.CanvasObject{
+		s.loadingView.Content,
 	}
+	s.root.Refresh()
 
-	s.showVariables()
+	go func() {
+		err := s.loadItems()
+
+		fyne.Do(func() {
+			if err != nil {
+				s.root.Objects = []fyne.CanvasObject{
+					container.NewCenter(
+						widget.NewLabel("Failed to load variables: " + err.Error()),
+					),
+				}
+				s.root.Refresh()
+
+				dialog.ShowError(err, s.window)
+				return
+			}
+
+			s.showVariables()
+
+			s.root.Objects = []fyne.CanvasObject{
+				s.content,
+			}
+			s.root.Refresh()
+		})
+	}()
 }
 
 func (s *Screen) loadItems() error {
@@ -114,12 +141,13 @@ func (s *Screen) loadItems() error {
 		return fmt.Errorf("environment record service is not configured")
 	}
 
-	accessKeys := make(environmentrecord.EnvironmentAccessKeys, len(s.environments))
-	environmentIDs := make([]string, 0, len(s.environments))
+	accessKeys := make(
+		environmentrecord.EnvironmentAccessKeys,
+		len(s.environments),
+	)
 
 	for _, env := range s.environments {
-		accessKeys[env.ID] = env.UnwrappedKey
-		environmentIDs = append(environmentIDs, env.ID)
+		accessKeys[environmentrecord.EnvironmentID(env.ID)] = env.UnwrappedKey
 	}
 
 	if err := s.service.SetConfig(
@@ -130,12 +158,37 @@ func (s *Screen) loadItems() error {
 		return err
 	}
 
+	environmentIDs := make(
+		[]environmentrecord.EnvironmentID,
+		0,
+		len(s.selected)+1,
+	)
+
+	for _, id := range s.visibleEnvironmentIDs() {
+		environmentIDs = append(
+			environmentIDs,
+			environmentrecord.EnvironmentID(id),
+		)
+	}
+
 	items, _, err := s.service.GetEnvironmentRecords(environmentIDs)
 	if err != nil {
 		return err
 	}
 
 	s.items = cloneItems(items)
+
+	sort.SliceStable(s.items, func(i, j int) bool {
+		a := s.items[i].Object
+		b := s.items[j].Object
+
+		if a == nil || b == nil {
+			return a != nil
+		}
+
+		return a.Order < b.Order
+	})
+
 	s.rows = nil
 	s.selectedRows = make(map[*variableRow]bool)
 	s.dirty = false
@@ -145,14 +198,10 @@ func (s *Screen) loadItems() error {
 
 func (s *Screen) visibleEnvironmentIDs() []string {
 	ids := make([]string, 0, len(s.selected)+1)
+	ids = append(ids, s.selected...)
+	ids = append(ids, string(environmentrecord.LocalEnvironmentID))
 
-	for _, id := range s.selected {
-		if id != localEnvironmentID {
-			ids = append(ids, id)
-		}
-	}
-
-	return append(ids, localEnvironmentID)
+	return ids
 }
 
 func (s *Screen) selectedEnvironmentNames() string {
@@ -199,12 +248,8 @@ func (s *Screen) showEnvironmentPicker() {
 	}
 
 	for _, env := range s.environments {
-		if env.ID == localEnvironmentID {
-			continue
-		}
-
-		env := env
 		check := widget.NewCheck(env.Name, nil)
+		check.SetChecked(selected[env.ID])
 
 		check.OnChanged = func(checked bool) {
 			if checked {
@@ -224,8 +269,6 @@ func (s *Screen) showEnvironmentPicker() {
 			selected[env.ID] = checked
 			updateSelection()
 		}
-
-		check.SetChecked(selected[env.ID])
 		checks[env.ID] = check
 
 		list.Add(container.NewGridWrap(
@@ -237,7 +280,7 @@ func (s *Screen) showEnvironmentPicker() {
 	updateSelection()
 
 	description := widget.NewLabel(
-		"Select up to two environments. Local is always displayed.",
+		"Select up to two environments.",
 	)
 	description.Wrapping = fyne.TextWrapWord
 
@@ -258,8 +301,9 @@ func (s *Screen) showEnvironmentPicker() {
 			}
 
 			newSelected := make([]string, 0, 2)
+
 			for _, env := range s.environments {
-				if env.ID != localEnvironmentID && selected[env.ID] {
+				if selected[env.ID] {
 					newSelected = append(newSelected, env.ID)
 				}
 			}
@@ -450,12 +494,33 @@ func (s *Screen) reloadItems() {
 }
 
 func (s *Screen) performReload() {
-	if err := s.loadItems(); err != nil {
-		dialog.ShowError(err, s.window)
-		return
+	s.root.Objects = []fyne.CanvasObject{
+		s.loadingView.Content,
 	}
+	s.root.Refresh()
 
-	s.showVariables()
+	go func() {
+		err := s.loadItems()
+
+		fyne.Do(func() {
+			if err != nil {
+				dialog.ShowError(err, s.window)
+
+				s.root.Objects = []fyne.CanvasObject{
+					s.content,
+				}
+				s.root.Refresh()
+				return
+			}
+
+			s.showVariables()
+
+			s.root.Objects = []fyne.CanvasObject{
+				s.content,
+			}
+			s.root.Refresh()
+		})
+	}()
 }
 
 func itemName(item environmentrecord.EnvironmentRecord) string {
@@ -493,9 +558,13 @@ func (s *Screen) initializeRows() {
 }
 
 func (s *Screen) showEnvActions() {
-	options := make([]string, 0, len(s.environments))
-	environmentIDs := make(map[string]string, len(s.environments))
-	selectedName := ""
+	options := make([]string, 0, len(s.environments)+1)
+	environmentIDs := make(map[string]string, len(s.environments)+1)
+
+	options = append(options, "Local")
+	environmentIDs["Local"] = string(environmentrecord.LocalEnvironmentID)
+
+	selectedName := "Local"
 
 	for _, env := range s.environments {
 		options = append(options, env.Name)
@@ -504,14 +573,6 @@ func (s *Screen) showEnvActions() {
 		if len(s.selected) > 0 && env.ID == s.selected[0] {
 			selectedName = env.Name
 		}
-	}
-
-	if len(options) == 0 {
-		return
-	}
-
-	if selectedName == "" {
-		selectedName = options[0]
 	}
 
 	environmentSelect := widget.NewSelect(options, func(value string) {

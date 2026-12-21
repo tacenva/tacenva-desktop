@@ -158,7 +158,9 @@ func (s *Screen) showCopyDialog() {
 		return
 	}
 
-	if len(s.environments) < 2 {
+	visibleIDs := s.visibleEnvironmentIDs()
+
+	if len(visibleIDs) < 2 {
 		dialog.ShowInformation(
 			"Copy Variables",
 			"At least two environments are required to copy values.",
@@ -167,16 +169,18 @@ func (s *Screen) showCopyDialog() {
 		return
 	}
 
-	options := make([]string, 0, len(s.environments))
-	environmentIDs := make(map[string]string)
+	environmentIDs := make(map[string]string, len(visibleIDs))
+	options := make([]string, 0, len(visibleIDs))
 
-	for _, env := range s.environments {
-		options = append(options, env.Name)
-		environmentIDs[env.Name] = env.ID
+	for _, id := range visibleIDs {
+		name := s.environmentName(id)
+
+		options = append(options, name)
+		environmentIDs[name] = id
 	}
 
-	sourceID := s.environments[0].ID
-	targetID := s.environments[1].ID
+	sourceID := visibleIDs[0]
+	targetID := visibleIDs[1]
 
 	sourceSelect := widget.NewSelect(options, func(value string) {
 		if id, ok := environmentIDs[value]; ok {
