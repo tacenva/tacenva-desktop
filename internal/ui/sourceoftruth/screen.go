@@ -2,7 +2,7 @@ package sourceoftruth
 
 import (
 	"errors"
-	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -20,7 +20,6 @@ import (
 	"github.com/tacenva/tacenva-core/util/keyring"
 	"github.com/tacenva/tacenva-desktop/internal/ui/app"
 	"github.com/tacenva/tacenva-desktop/internal/ui/configfile"
-	"github.com/tacenva/tacenva-desktop/internal/ui/discovery"
 	"github.com/tacenva/tacenva-desktop/internal/ui/setting"
 	"github.com/tacenva/tacenva-services/api"
 	tacenvaserviceapp "github.com/tacenva/tacenva-services/app"
@@ -43,10 +42,6 @@ type Screen struct {
 	list      *widget.List
 	search    *widget.Entry
 	newButton *widget.Button
-
-	discoveryState   *discovery.State
-	discoveryStatus  *widget.Label
-	discoveryLoading *widget.ProgressBarInfinite
 }
 
 func New(
@@ -57,7 +52,6 @@ func New(
 	tacpassService *tacpassapp.Services,
 	tacvarsService *tacvarsapp.Services,
 	sotService *sourceoftruth.Service,
-	discoveryState *discovery.State,
 ) *Screen {
 	allSot, err := sotService.List()
 	if err != nil {
@@ -116,18 +110,9 @@ func New(
 
 	var list *widget.List
 	var searchTimer *time.Timer
-	var updateDiscoveryUI func()
 
 	search := widget.NewEntry()
 	search.SetPlaceHolder("Search by identity or address...")
-
-	showDiscoveryWait := func() {
-		dialog.ShowInformation(
-			"Discovery in Progress",
-			"Please wait until discovery is complete.",
-			window,
-		)
-	}
 
 	reload := func() {
 		updatedList, err := sotService.List()
@@ -141,6 +126,52 @@ func New(
 
 		list.UnselectAll()
 		list.Refresh()
+	}
+
+	// Discovery is performed on demand.
+	// It only resolves a discovered server to its current IP address.
+	// Failure is non-fatal because normal DNS resolution can still be used.
+	discoverServer := func(address string) {
+		address = strings.TrimSpace(address)
+
+		if address == "" {
+			return
+		}
+
+		u, err := url.Parse(address)
+		if err != nil {
+			return
+		}
+
+		host := u.Hostname()
+		if host == "" || host == "localhost" {
+			return
+		}
+
+		if net.ParseIP(host) != nil {
+			return
+		}
+
+		servers, err := appDeps.ServerService.Discover(
+			5 * time.Second,
+		)
+
+		if err != nil && len(servers) == 0 {
+			return
+		}
+
+		for _, discovered := range servers {
+			if discovered.Address() != address {
+				continue
+			}
+
+			appDeps.Client.ConfigureDialAddress(
+				discovered.Address(),
+				discovered.DialAddress(),
+			)
+
+			return
+		}
 	}
 
 	openNode := func(
@@ -164,6 +195,9 @@ func New(
 			appDeps.Client.SetToken(
 				nodeContext.SelectedSot.Auth.Token,
 			)
+
+			// Discover the endpoint before connecting.
+			discoverServer(selectedSot.Address)
 
 			fingerprint := ""
 
@@ -371,43 +405,36 @@ func New(
 			identity.SetText(selectedSot.SotIdentity)
 			address.SetText(selectedSot.Address)
 
-			if discoveryState.Done() {
-				editButton.Enable()
-				deleteButton.Enable()
-			} else {
-				editButton.Disable()
-				deleteButton.Disable()
-			}
-
 			editButton.OnTapped = func() {
-				if !discoveryState.Done() {
-					showDiscoveryWait()
-					return
-				}
-
 				selected := selectedSot
 
 				showForm(
 					window,
 					&selected,
 					func(updatedSot *entity.SourceOfTruth, _ keyring.KeyPair) error {
+						oldAddress := selected.Address
+
 						if err := sotService.Update(updatedSot); err != nil {
 							return err
 						}
+
+						// Clear the previous endpoint mapping when the address changes.
+						if oldAddress != updatedSot.Address {
+							appDeps.Client.ClearTLS(oldAddress)
+							appDeps.Client.ClearToken()
+						}
+
+						discoverServer(updatedSot.Address)
 
 						fyne.Do(reload)
 						return nil
 					},
 					appDeps.Config.Server,
+					"",
 				)
 			}
 
 			deleteButton.OnTapped = func() {
-				if !discoveryState.Done() {
-					showDiscoveryWait()
-					return
-				}
-
 				selected := selectedSot
 
 				showDeleteConfirm(
@@ -419,6 +446,8 @@ func New(
 							return
 						}
 
+						appDeps.Client.ClearTLS(selected.Address)
+						appDeps.Client.ClearToken()
 						reload()
 					},
 				)
@@ -449,11 +478,6 @@ func New(
 		"New",
 		theme.ContentAddIcon(),
 		func() {
-			if !discoveryState.Done() {
-				showDiscoveryWait()
-				return
-			}
-
 			showForm(
 				window,
 				nil,
@@ -468,21 +492,24 @@ func New(
 						return err
 					}
 
+					discoverServer(newSot.Address)
+
 					fyne.Do(reload)
 					return nil
 				},
 				appDeps.Config.Server,
+				"",
 			)
 		},
 	)
 
-	if !discoveryState.Done() {
-		newButton.Disable()
-	}
-
 	newButtonContainer := container.NewGridWrap(
 		fyne.NewSize(90, 36),
 		newButton,
+	)
+
+	toolbarActions := container.NewHBox(
+		newButtonContainer,
 	)
 
 	searchToolbar := container.New(
@@ -496,7 +523,7 @@ func New(
 			nil,
 			nil,
 			nil,
-			newButtonContainer,
+			toolbarActions,
 			search,
 		),
 	)
@@ -621,131 +648,23 @@ func New(
 		actionsContent,
 	)
 
-	discoveryStatus := widget.NewLabel(
-		"Discovering Source of Truth...",
-	)
-
-	discoveryLoading := widget.NewProgressBarInfinite()
-
-	rediscoverButton := widget.NewButtonWithIcon(
-		"",
-		theme.SearchReplaceIcon(),
-		nil,
-	)
-
-	rediscoverButton.Disable()
-
-	discoveryIndicator := container.NewHBox(
-		discoveryLoading,
-		discoveryStatus,
-		rediscoverButton,
-	)
-
-	discoveryBar := container.New(
-		layout.NewCustomPaddedLayout(
-			8,
-			8,
-			12,
-			12,
-		),
-		discoveryIndicator,
-	)
-
-	discoveryBarRight := container.NewHBox(
-		layout.NewSpacer(),
-		discoveryBar,
-	)
-
-	footer := container.NewBorder(
-		nil,
-		nil,
-		nil,
-		nil,
-		actions,
-	)
-
-	footerRight := container.NewBorder(
-		nil,
-		nil,
-		nil,
-		discoveryBarRight,
-		footer,
-	)
-
 	content := container.NewBorder(
 		header,
-		footerRight,
+		actions,
 		nil,
 		nil,
 		listContent,
 	)
 
 	screen := &Screen{
-		Content:          content,
-		sotService:       sotService,
-		list:             list,
-		search:           search,
-		newButton:        newButton,
-		discoveryState:   discoveryState,
-		discoveryStatus:  discoveryStatus,
-		discoveryLoading: discoveryLoading,
-	}
-
-	updateDiscoveryUI = func() {
-		discoveryLoading.Hide()
-
-		if discoveryState.Error() != nil {
-			discoveryStatus.SetText("Discovery failed")
-		} else {
-			discoveryStatus.SetText(
-				fmt.Sprintf(
-					"Discovery complete · %d server(s) found",
-					discoveryState.Count(),
-				),
-			)
-		}
-
-		newButton.Enable()
-		rediscoverButton.Enable()
-
-		list.Refresh()
-		content.Refresh()
-	}
-
-	rediscoverButton.OnTapped = func() {
-		if !discoveryState.Rediscover() {
-			return
-		}
-
-		discoveryLoading.Show()
-		discoveryStatus.SetText("Discovering Source of Truth...")
-
-		newButton.Disable()
-		rediscoverButton.Disable()
-
-		list.Refresh()
-		content.Refresh()
-
-		discoveryState.OnDone(func() {
-			fyne.Do(updateDiscoveryUI)
-		})
-	}
-
-	if discoveryState.Done() {
-		updateDiscoveryUI()
-	} else {
-		discoveryState.OnDone(func() {
-			fyne.Do(updateDiscoveryUI)
-		})
+		Content:    content,
+		sotService: sotService,
+		list:       list,
+		search:     search,
+		newButton:  newButton,
 	}
 
 	list.OnSelected = func(id widget.ListItemID) {
-		if !discoveryState.Done() {
-			list.Unselect(id)
-			showDiscoveryWait()
-			return
-		}
-
 		if id < 0 || id >= len(filteredSot) {
 			return
 		}
@@ -817,6 +736,7 @@ func showForm(
 	selectedSot *entity.SourceOfTruth,
 	onSave func(sot *entity.SourceOfTruth, keyPair keyring.KeyPair) error,
 	server config.ServerConfig,
+	initialAddress string,
 ) {
 	isEdit := selectedSot != nil
 
@@ -832,6 +752,11 @@ func showForm(
 
 	addressEntry := widget.NewEntry()
 	addressEntry.SetText(sot.Address)
+
+	if !isEdit && initialAddress != "" {
+		addressEntry.SetText(initialAddress)
+	}
+
 	addressEntry.SetPlaceHolder("Source of Truth address")
 
 	secretKeyEntry := widget.NewMultiLineEntry()

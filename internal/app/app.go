@@ -2,7 +2,6 @@ package app
 
 import (
 	"log"
-	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -10,7 +9,6 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"github.com/tacenva/tacenva-desktop/internal/ui/discovery"
 	"github.com/tacenva/tacenva-desktop/internal/ui/login"
 
 	replicaCore "github.com/tacenva/tacenva-services/app"
@@ -94,64 +92,6 @@ func Run(dev bool) {
 			tacenvaService.AccessControl,
 		)
 
-		discoveryState := discovery.NewState()
-
-		discover := func() {
-			go func() {
-				log.Println("[SERVER DISCOVERY] starting...")
-
-				servers, err := appDeps.ServerService.Discover(
-					5 * time.Second,
-				)
-
-				if err != nil {
-					log.Printf(
-						"[SERVER DISCOVERY] warn: %v\n",
-						err,
-					)
-				} else {
-					log.Printf(
-						"[SERVER DISCOVERY] found %d server(s)\n",
-						len(servers),
-					)
-
-					for _, server := range servers {
-						address := server.Address()
-						dialAddress := server.DialAddress()
-
-						log.Printf(
-							"server: source=%s name=%q host=%q ip=%s port=%d\n",
-							server.Source,
-							server.Name,
-							server.Host,
-							server.IP,
-							server.Port,
-						)
-
-						log.Printf(
-							"configuring dial address: %s -> %s\n",
-							address,
-							dialAddress,
-						)
-
-						appDeps.Client.ConfigureDialAddress(
-							address,
-							dialAddress,
-						)
-					}
-				}
-
-				log.Println("[SERVER DISCOVERY] done")
-
-				discoveryState.Complete(
-					len(servers),
-					err,
-				)
-			}()
-		}
-
-		discoveryState.SetRediscover(discover)
-
 		loginScreen := login.New(
 			window,
 			appDeps,
@@ -159,15 +99,12 @@ func Run(dev bool) {
 			tacpassservices,
 			tacvarsservices,
 			sotService,
-			discoveryState,
 		)
 
 		fyne.Do(func() {
 			activity.Stop()
 			window.SetContent(loginScreen.Content)
 			window.Show()
-
-			discover()
 		})
 	}()
 

@@ -1,14 +1,10 @@
 package login
 
 import (
-	"fmt"
-
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
-	"github.com/tacenva/tacenva-desktop/internal/ui/discovery"
 	"github.com/tacenva/tacenva-desktop/internal/ui/sourceoftruth"
 	"github.com/tacenva/tacenva-services/app"
 	rCoreSot "github.com/tacenva/tacenva-services/app/sourceoftruth"
@@ -28,7 +24,6 @@ func New(
 	tacpassapp *tacpassapp.Services,
 	tacvarsapp *tacvarsapp.Services,
 	sotService *rCoreSot.Service,
-	discoveryState *discovery.State,
 ) *Screen {
 	title := widget.NewLabelWithStyle(
 		"Tacenva",
@@ -50,54 +45,6 @@ func New(
 	errorLabel := widget.NewLabel("")
 	errorLabel.Alignment = fyne.TextAlignCenter
 
-	discoveryStatus := widget.NewLabel(
-		"Discovering Source of Truth...",
-	)
-
-	discoveryLoading := widget.NewProgressBarInfinite()
-
-	discoveryIndicator := container.NewHBox(
-		discoveryLoading,
-		discoveryStatus,
-	)
-
-	discoveryBar := container.New(
-		layout.NewCustomPaddedLayout(
-			8,
-			8,
-			12,
-			12,
-		),
-		discoveryIndicator,
-	)
-
-	updateDiscoveryUI := func() {
-		discoveryLoading.Hide()
-
-		if discoveryState.Error() != nil {
-			discoveryStatus.SetText(
-				"Discovery failed",
-			)
-		} else {
-			discoveryStatus.SetText(
-				fmt.Sprintf(
-					"Discovery complete · %d server(s) found",
-					discoveryState.Count(),
-				),
-			)
-		}
-
-		discoveryBar.Refresh()
-	}
-
-	if discoveryState.Done() {
-		updateDiscoveryUI()
-	} else {
-		discoveryState.OnDone(func() {
-			fyne.Do(updateDiscoveryUI)
-		})
-	}
-
 	unlock := func() {
 		err := sotService.Access(password.Text)
 		if err != nil {
@@ -115,7 +62,6 @@ func New(
 			tacpassapp,
 			tacvarsapp,
 			sotService,
-			discoveryState,
 		)
 
 		window.SetContent(sotScreen.Content)
@@ -145,21 +91,8 @@ func New(
 		),
 	)
 
-	discoveryBarRight := container.NewHBox(
-		layout.NewSpacer(),
-		discoveryBar,
-	)
-
-	content := container.NewBorder(
-		nil,
-		discoveryBarRight,
-		nil,
-		nil,
-		loginContent,
-	)
-
 	return &Screen{
-		Content:    content,
+		Content:    loginContent,
 		sotService: sotService,
 	}
 }
