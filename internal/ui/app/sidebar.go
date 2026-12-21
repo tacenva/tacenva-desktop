@@ -210,8 +210,8 @@ func newSidebar(
 
 	service = newNavItem(
 		menuService,
-		"Service Vault",
-		theme.ComputerIcon(),
+		"Env Variable Vault",
+		theme.FileTextIcon(),
 		false,
 		func() {
 			selectItem(service)
