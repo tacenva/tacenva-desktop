@@ -286,9 +286,29 @@ func New(
 				}
 
 				runOperation(
-					"Syncing Services...",
+					"Syncing Services and Environments...",
 					func() error {
-						return serviceService.SyncService()
+						var wg sync.WaitGroup
+						var serviceErr, environmentErr error
+
+						wg.Add(2)
+
+						go func() {
+							defer wg.Done()
+							serviceErr = serviceService.SyncService()
+						}()
+
+						go func() {
+							defer wg.Done()
+							environmentErr = environmentService.SyncEnvironment()
+						}()
+
+						wg.Wait()
+
+						return errors.Join(
+							serviceErr,
+							environmentErr,
+						)
 					},
 					func() {
 						reload()
@@ -329,7 +349,15 @@ func New(
 									runOperation(
 										"Force Resyncing Services...",
 										func() error {
-											return serviceService.ForceResync()
+											if err := serviceService.ForceResync(); err != nil {
+												return fmt.Errorf("force resync services: %w", err)
+											}
+
+											if err := environmentService.ForceResync(); err != nil {
+												return fmt.Errorf("force resync environments: %w", err)
+											}
+
+											return nil
 										},
 										func() {
 											dialog.ShowInformation(

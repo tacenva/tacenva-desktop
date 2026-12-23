@@ -115,14 +115,7 @@ func (s *Screen) Show() {
 
 		fyne.Do(func() {
 			if err != nil {
-				s.root.Objects = []fyne.CanvasObject{
-					container.NewCenter(
-						widget.NewLabel("Failed to load variables: " + err.Error()),
-					),
-				}
-				s.root.Refresh()
-
-				dialog.ShowError(err, s.window)
+				s.showLoadError(err)
 				return
 			}
 
@@ -134,6 +127,24 @@ func (s *Screen) Show() {
 			s.root.Refresh()
 		})
 	}()
+}
+
+func (s *Screen) showLoadError(err error) {
+	backButton := widget.NewButtonWithIcon(
+		"Back",
+		theme.NavigateBackIcon(),
+		s.requestBack,
+	)
+
+	s.loadingView.ShowError(
+		"Failed to load variables: "+err.Error(),
+		backButton,
+	)
+
+	s.root.Objects = []fyne.CanvasObject{
+		s.loadingView.Content,
+	}
+	s.root.Refresh()
 }
 
 func (s *Screen) loadItems() error {
@@ -494,6 +505,8 @@ func (s *Screen) reloadItems() {
 }
 
 func (s *Screen) performReload() {
+	s.loadingView.ShowLoading("Loading variables...")
+
 	s.root.Objects = []fyne.CanvasObject{
 		s.loadingView.Content,
 	}
@@ -504,12 +517,7 @@ func (s *Screen) performReload() {
 
 		fyne.Do(func() {
 			if err != nil {
-				dialog.ShowError(err, s.window)
-
-				s.root.Objects = []fyne.CanvasObject{
-					s.content,
-				}
-				s.root.Refresh()
+				s.showLoadError(err)
 				return
 			}
 

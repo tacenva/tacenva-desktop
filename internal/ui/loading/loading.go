@@ -37,6 +37,20 @@ func (v *View) Show(content fyne.CanvasObject) {
 	v.Content.Refresh()
 }
 
+func (v *View) ShowLoading(text string) {
+	spinner := widget.NewProgressBarInfinite()
+	label := widget.NewLabel(text)
+
+	content := container.NewCenter(
+		container.NewVBox(
+			spinner,
+			label,
+		),
+	)
+
+	v.Show(content)
+}
+
 func (v *View) ShowError(
 	message string,
 	backButton fyne.CanvasObject,
