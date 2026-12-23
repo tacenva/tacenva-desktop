@@ -175,7 +175,6 @@ func New(
 					dialAddress,
 				)
 
-				debug.LogJSON("discovered dial address", dialAddress)
 				return true
 			}
 

@@ -52,6 +52,7 @@ func NewRecordScreen(
 
 	var entryList *widget.List
 	var syncButton *widget.Button
+	var reloadButton *widget.Button
 	var newEntryButton *widget.Button
 	var recordContent fyne.CanvasObject
 
@@ -123,6 +124,14 @@ func NewRecordScreen(
 			}
 		}
 
+		if reloadButton != nil {
+			if !working {
+				reloadButton.Enable()
+			} else {
+				reloadButton.Disable()
+			}
+		}
+
 		if newEntryButton != nil {
 			if !working && isWriter {
 				newEntryButton.Enable()
@@ -140,7 +149,11 @@ func NewRecordScreen(
 		records []tacpassentity.VaultRecord,
 		needSync bool,
 	) {
-		allVaultRecords = append([]tacpassentity.VaultRecord(nil), records...)
+		allVaultRecords = append(
+			[]tacpassentity.VaultRecord(nil),
+			records...,
+		)
+
 		filteredVaultRecords = filterVaultRecords(
 			allVaultRecords,
 			search.Text,
@@ -242,30 +255,40 @@ func NewRecordScreen(
 		)
 	}
 
-	syncButton = widget.NewButtonWithIcon(
-		"Sync",
-		theme.ViewRefreshIcon(),
-		func() {
-			if isBusy() || isListLoading() {
-				return
-			}
+	if context.IsRemote {
+		syncButton = widget.NewButtonWithIcon(
+			"Sync",
+			theme.ViewRefreshIcon(),
+			func() {
+				if isBusy() || isListLoading() {
+					return
+				}
 
-			runOperation(
-				"Syncing Records...",
-				func() error {
-					return vaultService.SyncRecord(selectedVault)
-				},
-				func() {
-					dialog.ShowInformation(
-						"Success",
-						"Records synchronized successfully.",
-						window,
-					)
-					reload()
-				},
-			)
-		},
-	)
+				runOperation(
+					"Syncing Records...",
+					func() error {
+						return vaultService.SyncRecord(selectedVault)
+					},
+					func() {
+						dialog.ShowInformation(
+							"Success",
+							"Records synchronized successfully.",
+							window,
+						)
+						reload()
+					},
+				)
+			},
+		)
+	} else {
+		reloadButton = widget.NewButtonWithIcon(
+			"Reload",
+			theme.ViewRefreshIcon(),
+			func() {
+				reload()
+			},
+		)
+	}
 
 	if isWriter {
 		newEntryButton = widget.NewButtonWithIcon(
@@ -287,6 +310,7 @@ func NewRecordScreen(
 									selectedVault,
 									newRecord,
 								)
+
 								return err
 							},
 							func() {
@@ -295,6 +319,7 @@ func NewRecordScreen(
 									"Record created successfully.",
 									window,
 								)
+
 								reload()
 							},
 						)
@@ -327,21 +352,36 @@ func NewRecordScreen(
 			)
 
 			passwordCell := container.NewBorder(
-				nil, nil, nil, container.NewVBox(copyButton), password,
+				nil,
+				nil,
+				nil,
+				container.NewVBox(copyButton),
+				password,
 			)
 
 			identifierCell := container.NewBorder(
-				nil, nil, nil, nil, identifier,
+				nil,
+				nil,
+				nil,
+				nil,
+				identifier,
 			)
 
 			endpointCell := container.NewBorder(
-				nil, nil, nil, nil, endpoint,
+				nil,
+				nil,
+				nil,
+				nil,
+				endpoint,
 			)
 
 			renewalDateIcon := widget.NewIcon(nil)
 
 			renewalDateCell := container.NewBorder(
-				nil, nil, nil, nil,
+				nil,
+				nil,
+				nil,
+				nil,
 				container.NewHBox(
 					renewalDateIcon,
 					renewalDate,
@@ -380,11 +420,19 @@ func NewRecordScreen(
 			)
 
 			actionCell := container.NewBorder(
-				nil, nil, nil, actions, nil,
+				nil,
+				nil,
+				nil,
+				actions,
+				nil,
 			)
 
 			return container.NewBorder(
-				nil, nil, nil, actionCell, info,
+				nil,
+				nil,
+				nil,
+				actionCell,
+				info,
 			)
 		},
 		func(
@@ -544,7 +592,10 @@ func NewRecordScreen(
 					now.Year(),
 					now.Month(),
 					now.Day(),
-					0, 0, 0, 0,
+					0,
+					0,
+					0,
+					0,
 					time.UTC,
 				)
 
@@ -553,7 +604,10 @@ func NewRecordScreen(
 					renewal.Year(),
 					renewal.Month(),
 					renewal.Day(),
-					0, 0, 0, 0,
+					0,
+					0,
+					0,
+					0,
 					time.UTC,
 				)
 
@@ -676,11 +730,19 @@ func NewRecordScreen(
 		},
 	)
 
-	toolbarActions := container.NewHBox(syncButton)
+	toolbarButtons := make([]fyne.CanvasObject, 0, 2)
+
+	if context.IsRemote {
+		toolbarButtons = append(toolbarButtons, syncButton)
+	} else {
+		toolbarButtons = append(toolbarButtons, reloadButton)
+	}
 
 	if isWriter {
-		toolbarActions.Add(newEntryButton)
+		toolbarButtons = append(toolbarButtons, newEntryButton)
 	}
+
+	toolbarActions := container.NewHBox(toolbarButtons...)
 
 	toolbar := container.NewBorder(
 		nil,
