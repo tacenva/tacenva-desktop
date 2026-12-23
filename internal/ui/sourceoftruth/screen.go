@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/tacenva/database"
 	"github.com/tacenva/tacenva-core/config"
+	"github.com/tacenva/tacenva-core/debug"
 	tacenvaentity "github.com/tacenva/tacenva-core/entity"
 	"github.com/tacenva/tacenva-core/util/keyring"
 	"github.com/tacenva/tacenva-desktop/internal/ui/app"
@@ -23,6 +25,7 @@ import (
 	"github.com/tacenva/tacenva-desktop/internal/ui/setting"
 	"github.com/tacenva/tacenva-services/api"
 	tacenvaserviceapp "github.com/tacenva/tacenva-services/app"
+	"github.com/tacenva/tacenva-services/app/server"
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
 	"github.com/tacenva/tacenva-services/entity"
 	tacpassapp "github.com/tacenva/tacpass-core/app"
@@ -133,7 +136,6 @@ func New(
 	// Failure is non-fatal because normal DNS resolution can still be used.
 	discoverServer := func(address string) {
 		address = strings.TrimSpace(address)
-
 		if address == "" {
 			return
 		}
@@ -144,33 +146,58 @@ func New(
 		}
 
 		host := u.Hostname()
-		if host == "" || host == "localhost" {
+		if host == "" ||
+			strings.EqualFold(host, "localhost") ||
+			net.ParseIP(host) != nil {
 			return
 		}
 
-		if net.ParseIP(host) != nil {
-			return
-		}
+		findServer := func(servers []server.Server) bool {
+			for _, discovered := range servers {
+				if !strings.EqualFold(discovered.Host, host) {
+					continue
+				}
 
-		servers, err := appDeps.ServerService.Discover(
-			5 * time.Second,
-		)
+				if u.Port() != "" {
+					port, err := strconv.Atoi(u.Port())
+					if err != nil || discovered.Port != port {
+						continue
+					}
+				}
 
-		if err != nil && len(servers) == 0 {
-			return
-		}
+				dialAddress := discovered.DialAddress()
+				if dialAddress == "" {
+					continue
+				}
 
-		for _, discovered := range servers {
-			if discovered.Address() != address {
-				continue
+				appDeps.Client.ConfigureDialAddress(
+					address,
+					dialAddress,
+				)
+
+				debug.LogJSON("discovered dial address", dialAddress)
+				return true
 			}
 
-			appDeps.Client.ConfigureDialAddress(
-				discovered.Address(),
-				discovered.DialAddress(),
-			)
+			return false
+		}
 
+		// 1. Check discovery cache first.
+		servers, err := appDeps.ServerService.Cached()
+		if err == nil && findServer(servers) {
 			return
+		}
+
+		// 2. Discover if cache has no matching server.
+		servers, err = appDeps.ServerService.Discover(5 * time.Second)
+		if err != nil && len(servers) == 0 {
+			debug.LogJSON("discovery error", err.Error())
+			return
+		}
+
+		// 3. Configure the discovered TCP address.
+		if !findServer(servers) {
+			debug.LogJSON("server not found in discovery", host)
 		}
 	}
 
@@ -182,11 +209,7 @@ func New(
 		nodeContext := &tacenvaserviceapp.Context{
 			SelectedSot: selectedSot,
 			NodeDB: database.New(
-				appDeps.Config.Path(
-					config.NodeDirName,
-					selectedSot.ID,
-					"vault",
-				),
+				appDeps.Config.VaultDir(&selectedSot.ID),
 			),
 			IsRemote: selectedSot.Address != "localhost",
 		}
@@ -242,17 +265,8 @@ func New(
 			nodeContext.AuthorizedUser = authorizedUser
 		}
 
-		vaultDir := appDeps.Config.Path(
-			config.NodeDirName,
-			selectedSot.ID,
-			"vault",
-		)
-
-		serviceDir := appDeps.Config.Path(
-			config.NodeDirName,
-			selectedSot.ID,
-			"service",
-		)
+		vaultDir := appDeps.Config.VaultDir(&selectedSot.ID)
+		serviceDir := appDeps.Config.ServiceDir(&selectedSot.ID)
 
 		if nodeContext.IsRemote {
 			if err := tacpassService.Vault.Replica.SetConfig(
@@ -482,6 +496,8 @@ func New(
 				window,
 				nil,
 				func(newSot *entity.SourceOfTruth, keyPair keyring.KeyPair) error {
+					discoverServer(newSot.Address)
+
 					_, err := sotService.Create(
 						newSot.SotIdentity,
 						newSot.Address,
@@ -491,8 +507,6 @@ func New(
 					if err != nil {
 						return err
 					}
-
-					discoverServer(newSot.Address)
 
 					fyne.Do(reload)
 					return nil

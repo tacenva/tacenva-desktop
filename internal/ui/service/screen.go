@@ -57,6 +57,7 @@ func New(
 		context,
 		coreService.Environment,
 		sotService,
+		&masterKey,
 	)
 
 	isWriter := context.SelectedSot.Auth.Level.AllowsWrite()
@@ -864,7 +865,6 @@ func New(
 									"",
 									nil,
 									true,
-									masterKey,
 								); err != nil {
 									return fmt.Errorf(
 										"service created (%s), but failed to create local environment: %w",
@@ -1104,7 +1104,6 @@ func syncEnvironments(
 				draft.Name,
 				groupIDs,
 				false,
-				masterKey,
 			); err != nil {
 				errs = append(errs, fmt.Errorf(
 					"create environment %q: %w",

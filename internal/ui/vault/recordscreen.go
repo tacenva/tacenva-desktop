@@ -151,6 +151,12 @@ func NewRecordScreen(
 		updateActionStates()
 	}
 
+	backButton := widget.NewButtonWithIcon(
+		selectedVault.Name,
+		theme.NavigateBackIcon(),
+		onBack,
+	)
+
 	var reload func()
 
 	reload = func() {
@@ -188,6 +194,7 @@ func NewRecordScreen(
 						if len(allVaultRecords) == 0 {
 							loadingView.ShowError(
 								"Failed to load passwords.",
+								backButton,
 							)
 						}
 						updateActionStates()
@@ -234,12 +241,6 @@ func NewRecordScreen(
 			nil,
 		)
 	}
-
-	backButton := widget.NewButtonWithIcon(
-		selectedVault.Name,
-		theme.NavigateBackIcon(),
-		onBack,
-	)
 
 	syncButton = widget.NewButtonWithIcon(
 		"Sync",
@@ -828,6 +829,7 @@ func NewRecordScreen(
 				if records == nil {
 					loadingView.ShowError(
 						"Failed to load passwords.",
+						backButton,
 					)
 					updateActionStates()
 					dialog.ShowError(err, window)
