@@ -281,9 +281,17 @@ func New(
 			); err != nil {
 				return nil, err
 			}
+
+			if err := tacvarsService.Environment.Replica.SetConfig(
+				serviceDir,
+				masterKey,
+			); err != nil {
+				return nil, err
+			}
 		} else {
 			tacpassService.Vault.Sot.SetConfig(vaultDir)
 			tacvarsService.Service.Sot.SetConfig(serviceDir)
+			tacvarsService.Environment.Sot.SetConfig(serviceDir)
 		}
 
 		var nodeScreen *app.Screen
