@@ -35,7 +35,7 @@ runs:
       with:
         msystem: UCRT64
         update: true
-        install: mingw-w64-x86_64-gcc
+        install: mingw-w64-ucrt-x86_64-gcc
 
     - name: Setup Go
       uses: actions/setup-go@v6
