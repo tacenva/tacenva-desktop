@@ -15,7 +15,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/tacenva/tacenva-core/util/credential"
-	"github.com/tacenva/tacenva-services/app/environmentrecord"
+	tacvarsenvironmentrecord "github.com/tacenva/tacvars-core/environmentrecord"
 )
 
 const (
@@ -25,7 +25,7 @@ const (
 )
 
 type variableRow struct {
-	item          environmentrecord.EnvironmentRecord
+	item          tacvarsenvironmentrecord.EnvironmentRecord
 	keyEntry      *widget.Entry
 	valueEntry    map[string]*widget.Entry
 	isNew         bool
@@ -213,7 +213,7 @@ func (s *Screen) buildTable() {
 }
 
 func (s *Screen) newRow(
-	item environmentrecord.EnvironmentRecord,
+	item tacvarsenvironmentrecord.EnvironmentRecord,
 	isNew bool,
 ) *variableRow {
 	row := &variableRow{
@@ -562,7 +562,7 @@ func (s *Screen) promoteEmptyRow(row *variableRow) {
 
 	s.rows = append(
 		s.rows,
-		s.newRow(environmentrecord.EnvironmentRecord{}, true),
+		s.newRow(tacvarsenvironmentrecord.EnvironmentRecord{}, true),
 	)
 
 	s.buildTable()

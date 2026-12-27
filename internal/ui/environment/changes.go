@@ -8,8 +8,8 @@ import (
 	"fyne.io/fyne/v2/dialog"
 
 	"github.com/tacenva/tacenva-core/entity"
-	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
+	tacvarsenvironmentrecord "github.com/tacenva/tacvars-core/environmentrecord"
 	"github.com/tacenva/tacvars-core/environmentvalue"
 )
 
@@ -44,9 +44,9 @@ func (s *Screen) hasChanges() bool {
 	return changed
 }
 
-func (s *Screen) collectItems() []environmentrecord.EnvironmentRecord {
+func (s *Screen) collectItems() []tacvarsenvironmentrecord.EnvironmentRecord {
 	result := make(
-		[]environmentrecord.EnvironmentRecord,
+		[]tacvarsenvironmentrecord.EnvironmentRecord,
 		0,
 		len(s.rows),
 	)
@@ -112,7 +112,7 @@ func (s *Screen) collectItems() []environmentrecord.EnvironmentRecord {
 }
 
 func (s *Screen) updateSecrets(
-	item *environmentrecord.EnvironmentRecord,
+	item *tacvarsenvironmentrecord.EnvironmentRecord,
 	row *variableRow,
 ) {
 	if item == nil || row == nil || isDeleted(*item) {
@@ -123,7 +123,7 @@ func (s *Screen) updateSecrets(
 
 	if item.ValueItems == nil || *item.ValueItems == nil {
 		values := make(
-			map[environmentrecord.EnvironmentID]environmentvalue.ValueItem,
+			map[tacvarsenvironmentrecord.EnvironmentID]environmentvalue.ValueItem,
 		)
 		item.ValueItems = &values
 	}
@@ -133,7 +133,7 @@ func (s *Screen) updateSecrets(
 			continue
 		}
 
-		envID := environmentrecord.EnvironmentID(id)
+		envID := id
 		value := entry.Text
 
 		valueItem, exists := (*item.ValueItems)[envID]
@@ -190,7 +190,11 @@ func (s *Screen) saveChanges() {
 		return
 	}
 
-	if err := s.service.Save(&updated); err != nil {
+	if err := s.service.Save(
+		s.selectedServiceData.ID,
+		s.selectedEnvIDs,
+		&updated,
+	); err != nil {
 		dialog.ShowError(err, s.window)
 		return
 	}
@@ -213,8 +217,8 @@ func (s *Screen) saveChanges() {
 }
 
 func equalItems(
-	a []environmentrecord.EnvironmentRecord,
-	b []environmentrecord.EnvironmentRecord,
+	a []tacvarsenvironmentrecord.EnvironmentRecord,
+	b []tacvarsenvironmentrecord.EnvironmentRecord,
 ) bool {
 	if len(a) != len(b) {
 		return false
@@ -245,11 +249,11 @@ func equalItems(
 }
 
 func equalSecrets(
-	a environmentrecord.EnvironmentRecord,
-	b environmentrecord.EnvironmentRecord,
+	a tacvarsenvironmentrecord.EnvironmentRecord,
+	b tacvarsenvironmentrecord.EnvironmentRecord,
 ) bool {
-	var valuesA map[environmentrecord.EnvironmentID]environmentvalue.ValueItem
-	var valuesB map[environmentrecord.EnvironmentID]environmentvalue.ValueItem
+	var valuesA map[tacvarsenvironmentrecord.EnvironmentID]environmentvalue.ValueItem
+	var valuesB map[tacvarsenvironmentrecord.EnvironmentID]environmentvalue.ValueItem
 
 	if a.ValueItems != nil {
 		valuesA = *a.ValueItems
@@ -289,7 +293,7 @@ func equalSecrets(
 }
 
 func validateItems(
-	items []environmentrecord.EnvironmentRecord,
+	items []tacvarsenvironmentrecord.EnvironmentRecord,
 ) error {
 	seen := make(map[string]bool)
 

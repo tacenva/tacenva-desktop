@@ -24,6 +24,7 @@ import (
 	serviceservice "github.com/tacenva/tacenva-services/app/service"
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
 	coreApp "github.com/tacenva/tacvars-core/app"
+	"github.com/tacenva/tacvars-core/entity"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
 )
 
@@ -777,30 +778,16 @@ func New(
 
 		selectedService := filteredServices[id]
 
-		serviceEnvironments := make([]environmentui.Environment, 0)
-
-		// debug.LogJSON("services", filteredServices)
-		// debug.LogJSON("environments", environments)
+		serviceEnvironments := make([]entity.Environment, 0)
 
 		for _, environment := range environments {
 			if environment.ServiceID != selectedService.ID {
 				continue
 			}
 
-			unwrappedKey, err := context.SelectedSot.AccessGroup.KeyPair.Open(environment.WrappedKey)
-			if err != nil {
-				dialog.ShowError(err, window)
-				entryList.UnselectAll()
-				return
-			}
-
 			serviceEnvironments = append(
 				serviceEnvironments,
-				environmentui.Environment{
-					ID:           environment.ID,
-					Name:         environment.Name,
-					UnwrappedKey: unwrappedKey,
-				},
+				environment,
 			)
 		}
 
@@ -814,16 +801,6 @@ func New(
 			return
 		}
 
-		unwrappedServiceKey, err := context.SelectedSot.AccessGroup.KeyPair.Open(
-			selectedService.WrappedKey,
-		)
-
-		if err != nil {
-			dialog.ShowError(err, window)
-			entryList.UnselectAll()
-			return
-		}
-
 		variablesLoadingView := loading.New("Loading variables...")
 
 		variablesScreen := environmentui.NewScreenWithEnvironments(
@@ -831,13 +808,9 @@ func New(
 			appDeps,
 			context,
 			masterKey,
-			environmentui.SelectedService{
-				ID:           selectedService.ID,
-				UnwrappedKey: unwrappedServiceKey,
-			},
-			serviceEnvironments,
-			coreService.EnvironmentKey,
-			coreService.EnvironmentValue,
+			&selectedService,
+			&serviceEnvironments,
+			coreService.EnvironmentRecord,
 			func() {
 				content.Objects = []fyne.CanvasObject{
 					serviceContent,

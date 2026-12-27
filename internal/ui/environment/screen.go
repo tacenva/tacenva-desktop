@@ -13,29 +13,22 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/tacenva/tacenva-core/genericerror"
 	"github.com/tacenva/tacenva-desktop/internal/ui/loading"
 	"github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/environmentrecord"
-	"github.com/tacenva/tacvars-core/environmentkey"
-	"github.com/tacenva/tacvars-core/environmentvalue"
+
+	"github.com/tacenva/tacvars-core/entity"
+	tacvarsenvironmentrecord "github.com/tacenva/tacvars-core/environmentrecord"
 )
 
-type Environment struct {
-	ID           string
-	Name         string
-	UnwrappedKey []byte
-}
-
-type SelectedService struct {
-	ID           string
-	UnwrappedKey []byte
-}
-
 type Screen struct {
-	window          fyne.Window
-	onBack          func()
-	service         *environmentrecord.Service
-	selectedService SelectedService
+	window  fyne.Window
+	onBack  func()
+	service *environmentrecord.Service
+
+	selectedServiceData *entity.Service
+	environmentList     *[]entity.Environment
 
 	root             *fyne.Container
 	content          *fyne.Container
@@ -45,9 +38,9 @@ type Screen struct {
 	selectionActions *fyne.Container
 	selectAllButton  *widget.Check
 
-	environments []Environment
-	items        []environmentrecord.EnvironmentRecord
-	selected     []string
+	items          []tacvarsenvironmentrecord.EnvironmentRecord
+	selectedEnvIDs []string
+
 	rows         []*variableRow
 	selectedRows map[*variableRow]bool
 	dirty        bool
@@ -66,35 +59,29 @@ func NewScreenWithEnvironments(
 	appDeps *app.Deps,
 	context *app.Context,
 	masterKey string,
-	selectedService SelectedService,
-	environments []Environment,
-	environmentkeyService *environmentkey.LocalService,
-	environmentvalueService *environmentvalue.LocalService,
+	selectedServiceData *entity.Service,
+	environmentList *[]entity.Environment,
+	environmentRecordKeyService *tacvarsenvironmentrecord.LocalService,
 	onBack func(),
 	loadingView *loading.View,
 ) *Screen {
 	s := &Screen{
-		window:          window,
-		onBack:          onBack,
-		root:            container.NewMax(loadingView.Content),
-		content:         container.NewMax(),
-		environments:    environments,
-		items:           []environmentrecord.EnvironmentRecord{},
-		selectedRows:    make(map[*variableRow]bool),
-		isRemote:        context.IsRemote,
-		selectedService: selectedService,
+		window:       window,
+		onBack:       onBack,
+		root:         container.NewMax(loadingView.Content),
+		content:      container.NewMax(),
+		items:        []tacvarsenvironmentrecord.EnvironmentRecord{},
+		selectedRows: make(map[*variableRow]bool),
+		isRemote:     context.IsRemote,
 		service: environmentrecord.NewService(
 			appDeps,
 			context,
-			environmentkeyService,
-			environmentvalueService,
-			masterKey,
+			environmentRecordKeyService,
 		),
 		loadingView: loadingView,
-	}
 
-	if len(environments) > 0 {
-		s.selected = []string{environments[0].ID}
+		selectedServiceData: selectedServiceData,
+		environmentList:     environmentList,
 	}
 
 	return s
@@ -149,40 +136,40 @@ func (s *Screen) showLoadError(err error) {
 
 func (s *Screen) loadItems() error {
 	if s.service == nil {
-		return fmt.Errorf("environment record service is not configured")
+		return fmt.Errorf("service is not configured")
 	}
 
-	accessKeys := make(
-		environmentrecord.EnvironmentAccessKeys,
-		len(s.environments),
-	)
-
-	for _, env := range s.environments {
-		accessKeys[environmentrecord.EnvironmentID(env.ID)] = env.UnwrappedKey
+	if err := genericerror.ValidateRequired(map[string]any{
+		"service data":     s.selectedServiceData,
+		"environment list": s.environmentList,
+	}); err != nil {
+		return err
 	}
 
 	if err := s.service.SetConfig(
-		s.selectedService.ID,
-		string(s.selectedService.UnwrappedKey),
-		accessKeys,
+		s.selectedServiceData.WrappedKey,
+		*s.environmentList,
 	); err != nil {
 		return err
 	}
 
 	environmentIDs := make(
-		[]environmentrecord.EnvironmentID,
+		[]tacvarsenvironmentrecord.EnvironmentID,
 		0,
-		len(s.selected)+1,
+		len(s.selectedEnvIDs)+1,
 	)
 
 	for _, id := range s.visibleEnvironmentIDs() {
 		environmentIDs = append(
 			environmentIDs,
-			environmentrecord.EnvironmentID(id),
+			id,
 		)
 	}
 
-	items, _, err := s.service.GetEnvironmentRecords(environmentIDs)
+	items, _, err := s.service.GetEnvironmentRecords(
+		s.selectedServiceData.ID,
+		environmentIDs,
+	)
 	if err != nil {
 		return err
 	}
@@ -208,15 +195,15 @@ func (s *Screen) loadItems() error {
 }
 
 func (s *Screen) visibleEnvironmentIDs() []string {
-	ids := make([]string, 0, len(s.selected)+1)
-	ids = append(ids, s.selected...)
+	ids := make([]string, 0, len(s.selectedEnvIDs)+1)
+	ids = append(ids, s.selectedEnvIDs...)
 	ids = append(ids, string(environmentrecord.LocalEnvironmentID))
 
 	return ids
 }
 
 func (s *Screen) selectedEnvironmentNames() string {
-	names := make([]string, 0, len(s.selected)+1)
+	names := make([]string, 0, len(s.selectedEnvIDs)+1)
 
 	for _, id := range s.visibleEnvironmentIDs() {
 		names = append(names, s.environmentName(id))
@@ -226,10 +213,10 @@ func (s *Screen) selectedEnvironmentNames() string {
 }
 
 func (s *Screen) showEnvironmentPicker() {
-	selected := make(map[string]bool, len(s.selected))
-	checks := make(map[string]*widget.Check, len(s.environments))
+	selected := make(map[string]bool, len(s.selectedEnvIDs))
+	checks := make(map[string]*widget.Check, len(*s.environmentList))
 
-	for _, id := range s.selected {
+	for _, id := range s.selectedEnvIDs {
 		selected[id] = true
 	}
 
@@ -258,7 +245,7 @@ func (s *Screen) showEnvironmentPicker() {
 		))
 	}
 
-	for _, env := range s.environments {
+	for _, env := range *s.environmentList {
 		check := widget.NewCheck(env.Name, nil)
 		check.SetChecked(selected[env.ID])
 
@@ -313,14 +300,14 @@ func (s *Screen) showEnvironmentPicker() {
 
 			newSelected := make([]string, 0, 2)
 
-			for _, env := range s.environments {
+			for _, env := range *s.environmentList {
 				if selected[env.ID] {
 					newSelected = append(newSelected, env.ID)
 				}
 			}
 
 			s.syncRowsToItems()
-			s.selected = newSelected
+			s.selectedEnvIDs = newSelected
 			s.showVariables()
 		},
 		s.window,
@@ -531,7 +518,7 @@ func (s *Screen) performReload() {
 	}()
 }
 
-func itemName(item environmentrecord.EnvironmentRecord) string {
+func itemName(item tacvarsenvironmentrecord.EnvironmentRecord) string {
 	if item.Object == nil {
 		return ""
 	}
@@ -561,24 +548,24 @@ func (s *Screen) initializeRows() {
 
 	s.rows = append(
 		s.rows,
-		s.newRow(environmentrecord.EnvironmentRecord{}, true),
+		s.newRow(tacvarsenvironmentrecord.EnvironmentRecord{}, true),
 	)
 }
 
 func (s *Screen) showEnvActions() {
-	options := make([]string, 0, len(s.environments)+1)
-	environmentIDs := make(map[string]string, len(s.environments)+1)
+	options := make([]string, 0, len(*s.environmentList)+1)
+	environmentIDs := make(map[string]string, len(*s.environmentList)+1)
 
 	options = append(options, "Local")
 	environmentIDs["Local"] = string(environmentrecord.LocalEnvironmentID)
 
 	selectedName := "Local"
 
-	for _, env := range s.environments {
+	for _, env := range *s.environmentList {
 		options = append(options, env.Name)
 		environmentIDs[env.Name] = env.ID
 
-		if len(s.selected) > 0 && env.ID == s.selected[0] {
+		if len(s.selectedEnvIDs) > 0 && env.ID == s.selectedEnvIDs[0] {
 			selectedName = env.Name
 		}
 	}

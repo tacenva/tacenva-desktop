@@ -11,13 +11,13 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/tacenva/tacenva-core/entity"
-	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
+	tacvarsenvironmentrecord "github.com/tacenva/tacvars-core/environmentrecord"
 	"github.com/tacenva/tacvars-core/environmentvalue"
 )
 
 func (s *Screen) secretValue(
-	item environmentrecord.EnvironmentRecord,
+	item tacvarsenvironmentrecord.EnvironmentRecord,
 	environmentID string,
 ) string {
 	if item.ValueItems == nil || *item.ValueItems == nil {
@@ -38,7 +38,7 @@ func (s *Screen) secretValue(
 }
 
 func (s *Screen) setSecretValue(
-	item *environmentrecord.EnvironmentRecord,
+	item *tacvarsenvironmentrecord.EnvironmentRecord,
 	environmentID string,
 	value string,
 ) {
@@ -85,17 +85,17 @@ func (s *Screen) setSecretValue(
 	}
 }
 
-func ensureValueItems(item *environmentrecord.EnvironmentRecord) {
+func ensureValueItems(item *tacvarsenvironmentrecord.EnvironmentRecord) {
 	if item.ValueItems == nil {
 		valueItems := make(
-			map[environmentrecord.EnvironmentID]environmentvalue.ValueItem,
+			map[tacvarsenvironmentrecord.EnvironmentID]environmentvalue.ValueItem,
 		)
 		item.ValueItems = &valueItems
 	}
 
 	if *item.ValueItems == nil {
 		*item.ValueItems = make(
-			map[environmentrecord.EnvironmentID]environmentvalue.ValueItem,
+			map[tacvarsenvironmentrecord.EnvironmentID]environmentvalue.ValueItem,
 		)
 	}
 }

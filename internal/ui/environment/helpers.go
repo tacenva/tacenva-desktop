@@ -5,6 +5,7 @@ import (
 	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	tacvarsentity "github.com/tacenva/tacvars-core/entity"
 	"github.com/tacenva/tacvars-core/environmentkey"
+	tacvarsenvironmentrecord "github.com/tacenva/tacvars-core/environmentrecord"
 	"github.com/tacenva/tacvars-core/environmentvalue"
 )
 
@@ -13,7 +14,7 @@ func (s *Screen) environmentName(id string) string {
 		return "Local"
 	}
 
-	for _, env := range s.environments {
+	for _, env := range *s.environmentList {
 		if env.ID == id {
 			return env.Name
 		}
@@ -46,22 +47,22 @@ func changedOperation(
 	return syncOperation(entity.OperationUpdate)
 }
 
-func isDeleted(item environmentrecord.EnvironmentRecord) bool {
+func isDeleted(item tacvarsenvironmentrecord.EnvironmentRecord) bool {
 	return item.KeyItem != nil &&
 		item.Operation != nil &&
 		*item.Operation == entity.OperationDelete
 }
 
-func newLocalItem() environmentrecord.EnvironmentRecord {
-	return environmentrecord.EnvironmentRecord{
+func newLocalItem() tacvarsenvironmentrecord.EnvironmentRecord {
+	return tacvarsenvironmentrecord.EnvironmentRecord{
 		KeyItem: &environmentkey.KeyItem{
 			Operation: syncOperation(entity.OperationCreate),
 		},
-		ValueItems: &map[environmentrecord.EnvironmentID]environmentvalue.ValueItem{},
+		ValueItems: &map[tacvarsenvironmentrecord.EnvironmentID]environmentvalue.ValueItem{},
 	}
 }
 
-func ensureItemEntity(item *environmentrecord.EnvironmentRecord) {
+func ensureItemEntity(item *tacvarsenvironmentrecord.EnvironmentRecord) {
 	if item == nil {
 		return
 	}
@@ -75,7 +76,7 @@ func ensureItemEntity(item *environmentrecord.EnvironmentRecord) {
 	}
 }
 
-func itemOrder(item environmentrecord.EnvironmentRecord) int {
+func itemOrder(item tacvarsenvironmentrecord.EnvironmentRecord) int {
 	if item.Object != nil {
 		return item.Object.Order
 	}
@@ -84,9 +85,9 @@ func itemOrder(item environmentrecord.EnvironmentRecord) int {
 }
 
 func cloneItems(
-	items []environmentrecord.EnvironmentRecord,
-) []environmentrecord.EnvironmentRecord {
-	result := make([]environmentrecord.EnvironmentRecord, len(items))
+	items []tacvarsenvironmentrecord.EnvironmentRecord,
+) []tacvarsenvironmentrecord.EnvironmentRecord {
+	result := make([]tacvarsenvironmentrecord.EnvironmentRecord, len(items))
 
 	for i, item := range items {
 		result[i] = cloneItem(item)
@@ -96,8 +97,8 @@ func cloneItems(
 }
 
 func cloneItem(
-	item environmentrecord.EnvironmentRecord,
-) environmentrecord.EnvironmentRecord {
+	item tacvarsenvironmentrecord.EnvironmentRecord,
+) tacvarsenvironmentrecord.EnvironmentRecord {
 	result := item
 
 	if item.KeyItem != nil {
@@ -118,7 +119,7 @@ func cloneItem(
 
 	if item.ValueItems != nil {
 		values := make(
-			map[environmentrecord.EnvironmentID]environmentvalue.ValueItem,
+			map[tacvarsenvironmentrecord.EnvironmentID]environmentvalue.ValueItem,
 			len(*item.ValueItems),
 		)
 
@@ -145,9 +146,9 @@ func cloneItem(
 }
 
 func normalizeItems(
-	items []environmentrecord.EnvironmentRecord,
-) []environmentrecord.EnvironmentRecord {
-	result := make([]environmentrecord.EnvironmentRecord, 0, len(items))
+	items []tacvarsenvironmentrecord.EnvironmentRecord,
+) []tacvarsenvironmentrecord.EnvironmentRecord {
+	result := make([]tacvarsenvironmentrecord.EnvironmentRecord, 0, len(items))
 
 	for _, item := range items {
 		if isDeleted(item) {
