@@ -87,7 +87,6 @@ func New(
 		context,
 		masterKey,
 		tacvarsCoreService,
-		sotService,
 	)
 
 	backupScreen := backupUI.New(
