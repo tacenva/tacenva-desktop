@@ -42,7 +42,7 @@ func New(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
-	masterKey string,
+	masterKey *string,
 	coreService *coreApp.Services,
 	sotService *sourceoftruth.Service,
 ) *Screen {
@@ -58,7 +58,7 @@ func New(
 		context,
 		coreService.Environment,
 		sotService,
-		&masterKey,
+		masterKey,
 	)
 
 	isWriter := context.SelectedSot.Auth.Level.AllowsWrite()
@@ -732,7 +732,7 @@ func New(
 									selected.ID,
 									nil,
 									true,
-									masterKey,
+									*masterKey,
 								); err != nil {
 									return fmt.Errorf(
 										"delete local environment: %w",
@@ -1077,7 +1077,7 @@ func syncEnvironments(
 	serviceID string,
 	existing []tacvarsentity.Environment,
 	drafts []environmentDraft,
-	masterKey string,
+	masterKey *string,
 ) error {
 	var errs []error
 
@@ -1143,7 +1143,7 @@ func syncEnvironments(
 		updated.Name = draft.Name
 		updated.GroupIDs = groupIDs
 
-		if err := environmentService.UpdateEnvironment(&updated, masterKey); err != nil {
+		if err := environmentService.UpdateEnvironment(&updated, *masterKey); err != nil {
 			errs = append(errs, fmt.Errorf(
 				"update environment %q: %w",
 				draft.Name,
@@ -1157,7 +1157,7 @@ func syncEnvironments(
 			continue
 		}
 
-		if err := environmentService.DeleteEnvironment(serviceID, &original, false, masterKey); err != nil {
+		if err := environmentService.DeleteEnvironment(serviceID, &original, false, *masterKey); err != nil {
 			errs = append(errs, fmt.Errorf(
 				"delete environment %q: %w",
 				original.Name,

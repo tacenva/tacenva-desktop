@@ -48,7 +48,7 @@ func New(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
-	masterKey string,
+	masterKey *string,
 	coreService *tacpassapp.Services,
 	tacvarsCoreService *tacvarsapp.Services,
 	sotService *sourceoftruth.Service,

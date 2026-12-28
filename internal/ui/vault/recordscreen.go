@@ -32,7 +32,7 @@ func NewRecordScreen(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
-	masterKey string,
+	masterKey *string,
 	coreService *coreApp.Services,
 	sotService *sourceoftruth.Service,
 	selectedVault *tacpassentity.Vault,

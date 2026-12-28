@@ -51,7 +51,7 @@ func New(
 	window fyne.Window,
 	appDeps *tacenvaserviceapp.Deps,
 	version string,
-	masterKey string,
+	masterKey *string,
 	tacpassService *tacpassapp.Services,
 	tacvarsService *tacvarsapp.Services,
 	sotService *sourceoftruth.Service,
@@ -300,7 +300,7 @@ func New(
 			window,
 			appDeps,
 			nodeContext,
-			masterKey,
+			&masterKey,
 			tacpassService,
 			tacvarsService,
 			sotService,
@@ -714,7 +714,7 @@ func New(
 		go func() {
 			nodeContent, err := openNode(
 				&selectedSot,
-				masterKey,
+				*masterKey,
 				func() {
 					fyne.Do(func() {
 						window.SetContent(content)

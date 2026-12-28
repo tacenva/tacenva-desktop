@@ -52,13 +52,15 @@ type Screen struct {
 	dragTarget     int
 
 	loadingView *loading.View
+
+	masterKey *string
 }
 
 func NewScreenWithEnvironments(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
-	masterKey string,
+	masterKey *string,
 	selectedServiceData *entity.Service,
 	environmentList *[]entity.Environment,
 	environmentRecordKeyService *tacvarsenvironmentrecord.LocalService,
@@ -82,6 +84,8 @@ func NewScreenWithEnvironments(
 
 		selectedServiceData: selectedServiceData,
 		environmentList:     environmentList,
+
+		masterKey: masterKey,
 	}
 
 	return s
@@ -149,6 +153,7 @@ func (s *Screen) loadItems() error {
 	if err := s.service.SetConfig(
 		s.selectedServiceData.WrappedKey,
 		*s.environmentList,
+		*s.masterKey,
 	); err != nil {
 		return err
 	}

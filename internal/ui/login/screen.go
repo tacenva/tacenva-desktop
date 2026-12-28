@@ -58,7 +58,7 @@ func New(
 			window,
 			appDeps,
 			version,
-			password.Text,
+			&password.Text,
 			tacpassapp,
 			tacvarsapp,
 			sotService,
