@@ -396,13 +396,15 @@ func (s *Screen) updateSelectedEnvironments(newSelected []string) error {
 			return err
 		}
 
-		items, _, err := s.service.GetEnvironmentRecords(
+		items, needSync, err := s.service.GetEnvironmentRecords(
 			s.selectedServiceData.ID,
 			environmentIDs,
 		)
 		if err != nil {
 			return err
 		}
+
+		s.needSync = needSync
 
 		rowsByID := make(map[string]*variableRow, len(s.rows))
 
