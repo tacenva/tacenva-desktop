@@ -45,6 +45,7 @@ type Screen struct {
 	selectedRows map[*variableRow]bool
 	dirty        bool
 	isRemote     bool
+	needSync     bool
 
 	rowBackgrounds map[*variableRow]*canvas.Rectangle
 	dropIndicators []*canvas.Rectangle
@@ -165,28 +166,16 @@ func (s *Screen) loadItems() error {
 		return err
 	}
 
-	environmentIDs := make(
-		[]tacvarsenvironmentrecord.EnvironmentID,
-		0,
-		len(s.selectedEnvIDs)+1,
-	)
-
-	for _, id := range s.visibleEnvironmentIDs() {
-		environmentIDs = append(
-			environmentIDs,
-			id,
-		)
-	}
-
-	items, _, err := s.service.GetEnvironmentRecords(
+	items, needSync, err := s.service.GetEnvironmentRecords(
 		s.selectedServiceData.ID,
-		environmentIDs,
+		s.environmentRecordIDs(),
 	)
 	if err != nil {
 		return err
 	}
 
 	s.items = cloneItems(items)
+	s.needSync = needSync
 
 	sort.SliceStable(s.items, func(i, j int) bool {
 		a := s.items[i].Object
@@ -204,6 +193,25 @@ func (s *Screen) loadItems() error {
 	s.dirty = false
 
 	return nil
+}
+
+func (s *Screen) environmentRecordIDs() []tacvarsenvironmentrecord.EnvironmentID {
+	visibleIDs := s.visibleEnvironmentIDs()
+
+	ids := make(
+		[]tacvarsenvironmentrecord.EnvironmentID,
+		0,
+		len(visibleIDs),
+	)
+
+	for _, id := range visibleIDs {
+		ids = append(
+			ids,
+			tacvarsenvironmentrecord.EnvironmentID(id),
+		)
+	}
+
+	return ids
 }
 
 func (s *Screen) visibleEnvironmentIDs() []string {
@@ -599,12 +607,12 @@ func (s *Screen) showVariables() {
 }
 
 func (s *Screen) environmentRefreshButton() fyne.CanvasObject {
-	label := "Sync"
-	action := func() {}
+	label := "Reload"
+	action := s.reloadItems
 
-	if !s.isRemote {
-		label = "Reload"
-		action = s.reloadItems
+	if s.isRemote {
+		label = "Sync"
+		action = s.syncItems
 	}
 
 	button := widget.NewButtonWithIcon(
@@ -612,9 +620,66 @@ func (s *Screen) environmentRefreshButton() fyne.CanvasObject {
 		theme.ViewRefreshIcon(),
 		action,
 	)
+
 	button.Importance = widget.LowImportance
 
+	if s.isRemote && s.needSync {
+		button.Importance = widget.HighImportance
+	}
+
 	return button
+}
+
+func (s *Screen) syncItems() {
+	if !s.isRemote {
+		return
+	}
+
+	if s.hasChanges() {
+		dialog.ShowInformation(
+			"Unsaved Changes",
+			"Save your changes before syncing.",
+			s.window,
+		)
+		return
+	}
+
+	s.loadingView.ShowLoading("Syncing environment records...")
+
+	s.root.Objects = []fyne.CanvasObject{
+		s.loadingView.Content,
+	}
+	s.root.Refresh()
+
+	go func() {
+		err := s.service.SyncRecord(
+			s.selectedServiceData.ID,
+			s.environmentRecordIDs(),
+		)
+
+		if err == nil {
+			err = s.loadItems()
+		}
+
+		fyne.Do(func() {
+			if err != nil {
+				s.root.Objects = []fyne.CanvasObject{
+					s.content,
+				}
+				s.root.Refresh()
+
+				dialog.ShowError(err, s.window)
+				return
+			}
+
+			s.showVariables()
+
+			s.root.Objects = []fyne.CanvasObject{
+				s.content,
+			}
+			s.root.Refresh()
+		})
+	}()
 }
 
 func (s *Screen) updateSaveButton() {
