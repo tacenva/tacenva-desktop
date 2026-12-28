@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
 
 	"github.com/tacenva/tacenva-core/entity"
@@ -14,6 +15,10 @@ import (
 )
 
 func (s *Screen) markDirty() {
+	if !s.isWriter {
+		return
+	}
+
 	s.dirty = s.hasChanges()
 
 	if s.saveButton == nil {
@@ -28,18 +33,12 @@ func (s *Screen) markDirty() {
 }
 
 func (s *Screen) hasChanges() bool {
+	if !s.isWriter {
+		return false
+	}
+
 	current := s.collectItems()
 	changed := !equalItems(current, s.items)
-
-	// if changed {
-	// 	for i, item := range current {
-	// 		debug.LogJSON(fmt.Sprintf("current[%d]", i), item)
-	// 	}
-
-	// 	for i, item := range s.items {
-	// 		debug.LogJSON(fmt.Sprintf("baseline[%d]", i), item)
-	// 	}
-	// }
 
 	return changed
 }
@@ -188,30 +187,52 @@ func (s *Screen) saveChanges() {
 		return
 	}
 
-	needSync, err := s.service.Save(
-		s.selectedServiceData.ID,
-		s.selectedEnvIDs,
-		&updated,
-	)
-	if err != nil {
-		dialog.ShowError(err, s.window)
+	if s.selectedServiceData == nil {
+		dialog.ShowError(
+			fmt.Errorf("no service selected"),
+			s.window,
+		)
 		return
 	}
 
-	s.items = normalizeItems(updated)
-	s.dirty = false
-	s.needSync = needSync
+	s.loadingView.ShowLoading("Saving environment records...")
+	s.root.Objects = []fyne.CanvasObject{s.loadingView.Content}
+	s.root.Refresh()
 
-	s.rows = nil
-	s.selectedRows = make(map[*variableRow]bool)
+	go func() {
+		needSync, err := s.service.Save(
+			s.selectedServiceData.ID,
+			s.selectedEnvIDs,
+			&updated,
+		)
 
-	dialog.ShowInformation(
-		"Variables",
-		"Changes saved successfully.",
-		s.window,
-	)
+		fyne.Do(func() {
+			if err != nil {
+				s.root.Objects = []fyne.CanvasObject{s.content}
+				s.root.Refresh()
+				dialog.ShowError(err, s.window)
+				return
+			}
 
-	s.showVariables()
+			s.items = normalizeItems(updated)
+			s.dirty = false
+			s.needSync = needSync
+
+			s.rows = nil
+			s.selectedRows = make(map[*variableRow]bool)
+
+			s.showVariables()
+
+			s.root.Objects = []fyne.CanvasObject{s.content}
+			s.root.Refresh()
+
+			dialog.ShowInformation(
+				"Variables",
+				"Changes saved successfully.",
+				s.window,
+			)
+		})
+	}()
 }
 
 func equalItems(

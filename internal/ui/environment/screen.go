@@ -55,6 +55,7 @@ type Screen struct {
 	loadingView *loading.View
 
 	masterKey *string
+	isWriter  bool
 }
 
 func NewScreenWithEnvironments(
@@ -87,6 +88,7 @@ func NewScreenWithEnvironments(
 		environmentList:     environmentList,
 
 		masterKey: masterKey,
+		isWriter:  context.SelectedSot.Auth.Level.AllowsWrite(),
 	}
 
 	if environmentList != nil && len(*environmentList) > 0 {
@@ -518,11 +520,20 @@ func (s *Screen) showVariables() {
 		fyne.TextStyle{Bold: true},
 	)
 
+	var headerRight fyne.CanvasObject
+
+	if s.isWriter {
+		headerRight = widget.NewButton(
+			"Show Environments",
+			s.showEnvironmentPicker,
+		)
+	}
+
 	header := container.NewBorder(
 		nil,
 		nil,
 		container.NewHBox(backButton, title),
-		widget.NewButton("Show Environments", s.showEnvironmentPicker),
+		headerRight,
 	)
 
 	selectedLabel := widget.NewLabel(s.selectedEnvironmentNames())
@@ -551,12 +562,17 @@ func (s *Screen) showVariables() {
 
 	s.selectionActions = container.NewHBox()
 
-	envFileButton := widget.NewButtonWithIcon(
-		"Env File",
-		theme.FileIcon(),
-		s.showEnvActions,
-	)
-	envFileButton.Importance = widget.LowImportance
+	var envFileButton fyne.CanvasObject
+
+	if s.isWriter {
+		button := widget.NewButtonWithIcon(
+			"Env File",
+			theme.FileIcon(),
+			s.showEnvActions,
+		)
+		button.Importance = widget.LowImportance
+		envFileButton = button
+	}
 
 	searchRow := container.NewBorder(
 		nil,
@@ -578,14 +594,20 @@ func (s *Screen) showVariables() {
 	s.selectAllButton = nil
 	s.buildTable()
 
-	s.saveButton = widget.NewButton("Save Changes", s.saveChanges)
-	s.saveButton.Importance = widget.HighImportance
-	s.updateSaveButton()
+	s.saveButton = nil
 
-	footer := container.NewHBox(
-		layout.NewSpacer(),
-		s.saveButton,
-	)
+	var footer fyne.CanvasObject
+
+	if s.isWriter {
+		s.saveButton = widget.NewButton("Save Changes", s.saveChanges)
+		s.saveButton.Importance = widget.HighImportance
+		s.updateSaveButton()
+
+		footer = container.NewHBox(
+			layout.NewSpacer(),
+			s.saveButton,
+		)
+	}
 
 	body := container.NewBorder(
 		container.NewVBox(

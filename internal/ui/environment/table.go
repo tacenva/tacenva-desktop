@@ -164,15 +164,22 @@ func (s *Screen) buildTable() {
 		container.NewCenter(s.selectAllButton),
 	)
 
-	dragHeader := container.NewGridWrap(
-		fyne.NewSize(dragHandleWidth, 32),
-		container.NewCenter(widget.NewLabel("")),
-	)
+	headerLeft := []fyne.CanvasObject{
+		selectionHeader,
+	}
+
+	if s.isWriter {
+		dragHeader := container.NewGridWrap(
+			fyne.NewSize(dragHandleWidth, 32),
+			container.NewCenter(widget.NewLabel("")),
+		)
+		headerLeft = append(headerLeft, dragHeader)
+	}
 
 	headerContent := container.NewBorder(
 		nil,
 		nil,
-		container.NewHBox(selectionHeader, dragHeader),
+		container.NewHBox(headerLeft...),
 		nil,
 		headerGrid,
 	)
@@ -276,61 +283,66 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 			}
 		}
 
-		var settingsIcon fyne.Resource
-
-		if expired {
-			settingsIcon = theme.WarningIcon()
-		} else {
-			settingsIcon = theme.SettingsIcon()
-		}
-
 		var settingsButton *widget.Button
 
-		settingsButton = widget.NewButtonWithIcon(
-			"",
-			settingsIcon,
-			func() {
-				settingsMenu := fyne.NewMenu("",
-					fyne.NewMenuItem("Generate Random Value", func() {
-						s.generateRandomValue(row, environmentID)
-					}),
-					fyne.NewMenuItem("Generate with Options...", func() {
-						s.showGenerateDialog(row, environmentID)
-					}),
-					fyne.NewMenuItemSeparator(),
-					fyne.NewMenuItem("Renewal Settings", func() {
-						s.showRenewalDialog(row, environmentID)
-					}),
-				)
+		if s.isWriter {
+			settingsIcon := theme.SettingsIcon()
+			if expired {
+				settingsIcon = theme.WarningIcon()
+			}
 
-				popup := widget.NewPopUpMenu(
-					settingsMenu,
-					s.window.Canvas(),
-				)
+			settingsButton = widget.NewButtonWithIcon(
+				"",
+				settingsIcon,
+				func() {
+					settingsMenu := fyne.NewMenu("",
+						fyne.NewMenuItem("Generate Random Value", func() {
+							s.generateRandomValue(row, environmentID)
+						}),
+						fyne.NewMenuItem("Generate with Options...", func() {
+							s.showGenerateDialog(row, environmentID)
+						}),
+						fyne.NewMenuItemSeparator(),
+						fyne.NewMenuItem("Renewal Settings", func() {
+							s.showRenewalDialog(row, environmentID)
+						}),
+					)
 
-				position := fyne.CurrentApp().Driver().AbsolutePositionForObject(
-					settingsButton,
-				)
+					popup := widget.NewPopUpMenu(
+						settingsMenu,
+						s.window.Canvas(),
+					)
 
-				popup.ShowAtPosition(position)
-			},
-		)
+					position := fyne.CurrentApp().Driver().AbsolutePositionForObject(
+						settingsButton,
+					)
 
-		if expired {
-			settingsButton.Importance = widget.HighImportance
-		} else {
-			settingsButton.Importance = widget.LowImportance
+					popup.ShowAtPosition(position)
+				},
+			)
+
+			if expired {
+				settingsButton.Importance = widget.HighImportance
+			} else {
+				settingsButton.Importance = widget.LowImportance
+			}
+
+			settingsButton.Resize(fyne.NewSize(28, 28))
 		}
 
-		settingsButton.Resize(fyne.NewSize(28, 28))
+		valueField := fyne.CanvasObject(row.valueEntry[environmentID])
 
-		fields = append(fields, container.NewBorder(
-			nil,
-			nil,
-			nil,
-			settingsButton,
-			row.valueEntry[environmentID],
-		))
+		if settingsButton != nil {
+			valueField = container.NewBorder(
+				nil,
+				nil,
+				nil,
+				settingsButton,
+				row.valueEntry[environmentID],
+			)
+		}
+
+		fields = append(fields, valueField)
 	}
 
 	fieldGrid := container.NewGridWithColumns(len(fields), fields...)
@@ -359,28 +371,36 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 	searching := s.searchEntry != nil &&
 		strings.TrimSpace(s.searchEntry.Text) != ""
 
-	var dragHandle fyne.CanvasObject
-
-	if row.isNew || searching {
-		label := widget.NewLabel("⠿")
-		label.Alignment = fyne.TextAlignCenter
-		dragHandle = label
-	} else {
-		dragHandle = newRowDragHandle(
-			func(distance float32) {
-				s.updateRowDrag(row, distance)
-			},
-			func(steps int) {
-				s.resetDragVisuals()
-				s.moveRowBy(row, steps)
-			},
-		)
+	rowLeft := []fyne.CanvasObject{
+		selectionColumn,
 	}
 
-	dragColumn := container.NewGridWrap(
-		fyne.NewSize(dragHandleWidth, 32),
-		container.NewCenter(dragHandle),
-	)
+	if s.isWriter {
+		var dragHandle fyne.CanvasObject
+
+		if row.isNew || searching {
+			label := widget.NewLabel("⠿")
+			label.Alignment = fyne.TextAlignCenter
+			dragHandle = label
+		} else {
+			dragHandle = newRowDragHandle(
+				func(distance float32) {
+					s.updateRowDrag(row, distance)
+				},
+				func(steps int) {
+					s.resetDragVisuals()
+					s.moveRowBy(row, steps)
+				},
+			)
+		}
+
+		dragColumn := container.NewGridWrap(
+			fyne.NewSize(dragHandleWidth, 32),
+			container.NewCenter(dragHandle),
+		)
+
+		rowLeft = append(rowLeft, dragColumn)
+	}
 
 	background := canvas.NewRectangle(color.NRGBA{})
 	indicator := canvas.NewRectangle(color.NRGBA{})
@@ -394,7 +414,7 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 		container.NewBorder(
 			nil,
 			nil,
-			container.NewHBox(selectionColumn, dragColumn),
+			container.NewHBox(rowLeft...),
 			nil,
 			fieldGrid,
 		),
