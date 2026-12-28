@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"strconv"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -177,7 +178,6 @@ func (s *Screen) buildTable() {
 	)
 
 	s.table.Add(headerContent)
-	s.table.Add(widget.NewSeparator())
 
 	search := ""
 	if s.searchEntry != nil {
@@ -203,8 +203,6 @@ func (s *Screen) buildTable() {
 			s.dropIndicators = append(s.dropIndicators, indicator)
 			s.table.Add(indicator)
 		}
-
-		s.table.Add(widget.NewSeparator())
 	}
 
 	s.updateSelectionActions()
@@ -265,23 +263,32 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 	for _, id := range environmentIDs {
 		environmentID := id
 
-		// settingsMenu := fyne.NewMenu("",
-		// 	fyne.NewMenuItem("Generate Random Value", func() {
-		// 		s.generateRandomValue(row, environmentID)
-		// 	}),
-		// 	fyne.NewMenuItem("Generate with Options...", func() {
-		// 		s.showGenerateDialog(row, environmentID)
-		// 	}),
-		// 	fyne.NewMenuItem("Renewal Settings", func() {
-		// 		s.showRenewalDialog(row, environmentID)
-		// 	}),
-		// )
+		var expired bool
+
+		if row.item.ValueItems != nil {
+			if valueItem, exists := (*row.item.ValueItems)[environmentID]; exists {
+				period := valueItem.Object.RenewalPeriod
+				lastRenewed := valueItem.Object.LastRenewedAt
+
+				expired = period > 0 &&
+					!lastRenewed.IsZero() &&
+					time.Now().After(lastRenewed.Add(period))
+			}
+		}
+
+		var settingsIcon fyne.Resource
+
+		if expired {
+			settingsIcon = theme.WarningIcon()
+		} else {
+			settingsIcon = theme.SettingsIcon()
+		}
 
 		var settingsButton *widget.Button
 
 		settingsButton = widget.NewButtonWithIcon(
 			"",
-			theme.SettingsIcon(),
+			settingsIcon,
 			func() {
 				settingsMenu := fyne.NewMenu("",
 					fyne.NewMenuItem("Generate Random Value", func() {
@@ -309,7 +316,12 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 			},
 		)
 
-		settingsButton.Importance = widget.LowImportance
+		if expired {
+			settingsButton.Importance = widget.HighImportance
+		} else {
+			settingsButton.Importance = widget.LowImportance
+		}
+
 		settingsButton.Resize(fyne.NewSize(28, 28))
 
 		fields = append(fields, container.NewBorder(

@@ -88,6 +88,13 @@ func NewScreenWithEnvironments(
 		masterKey: masterKey,
 	}
 
+	if environmentList != nil && len(*environmentList) > 0 {
+		s.selectedEnvIDs = append(
+			s.selectedEnvIDs,
+			(*s.environmentList)[0].ID,
+		)
+	}
+
 	return s
 }
 
@@ -311,15 +318,159 @@ func (s *Screen) showEnvironmentPicker() {
 				}
 			}
 
-			s.syncRowsToItems()
-			s.selectedEnvIDs = newSelected
-			s.showVariables()
+			if err := s.updateSelectedEnvironments(newSelected); err != nil {
+				dialog.ShowError(err, s.window)
+				return
+			}
 		},
 		s.window,
 	)
 
 	d.Resize(fyne.NewSize(440, 300))
 	d.Show()
+}
+
+func (s *Screen) updateSelectedEnvironments(newSelected []string) error {
+	if s.service == nil {
+		return fmt.Errorf("service is not configured")
+	}
+
+	if err := genericerror.ValidateRequired(map[string]any{
+		"service data":     s.selectedServiceData,
+		"environment list": s.environmentList,
+	}); err != nil {
+		return err
+	}
+
+	wasDirty := s.dirty
+	s.syncRowsToItems()
+
+	oldSelected := make(map[string]bool, len(s.selectedEnvIDs))
+
+	for _, id := range s.selectedEnvIDs {
+		oldSelected[id] = true
+	}
+
+	addedEnvironmentIDs := make([]string, 0, len(newSelected))
+
+	for _, id := range newSelected {
+		if !oldSelected[id] {
+			addedEnvironmentIDs = append(addedEnvironmentIDs, id)
+		}
+	}
+
+	if len(addedEnvironmentIDs) > 0 {
+		environmentIDs := make(
+			[]tacvarsenvironmentrecord.EnvironmentID,
+			0,
+			len(newSelected)+1,
+		)
+
+		for _, id := range newSelected {
+			environmentIDs = append(
+				environmentIDs,
+				tacvarsenvironmentrecord.EnvironmentID(id),
+			)
+		}
+
+		environmentIDs = append(
+			environmentIDs,
+			tacvarsenvironmentrecord.EnvironmentID(
+				environmentrecord.LocalEnvironmentID,
+			),
+		)
+
+		if err := s.service.SetConfig(
+			s.selectedServiceData.WrappedKey,
+			*s.environmentList,
+			*s.masterKey,
+		); err != nil {
+			return err
+		}
+
+		items, _, err := s.service.GetEnvironmentRecords(
+			s.selectedServiceData.ID,
+			environmentIDs,
+		)
+		if err != nil {
+			return err
+		}
+
+		rowsByID := make(map[string]*variableRow, len(s.rows))
+
+		for _, row := range s.rows {
+			if row == nil || row.isNew || row.item.Object == nil {
+				continue
+			}
+
+			rowsByID[row.item.Object.ID] = row
+		}
+
+		for _, fetchedItem := range items {
+			if fetchedItem.Object == nil {
+				continue
+			}
+
+			if fetchedItem.ValueItems == nil ||
+				*fetchedItem.ValueItems == nil {
+				continue
+			}
+
+			keyID := fetchedItem.Object.ID
+
+			row, exists := rowsByID[keyID]
+
+			if exists && row != nil {
+				if row.item.ValueItems == nil {
+					values := make(map[tacvarsenvironmentrecord.EnvironmentID]tacvarsenvironmentrecord.ValueItem)
+					row.item.ValueItems = &values
+				}
+
+				for _, environmentID := range addedEnvironmentIDs {
+					id := tacvarsenvironmentrecord.EnvironmentID(environmentID)
+
+					valueItem, exists := (*fetchedItem.ValueItems)[id]
+					if !exists {
+						continue
+					}
+
+					(*row.item.ValueItems)[id] = valueItem
+				}
+			}
+
+			for i := range s.items {
+				if s.items[i].Object == nil ||
+					s.items[i].Object.ID != keyID {
+					continue
+				}
+
+				if s.items[i].ValueItems == nil {
+					values := make(map[tacvarsenvironmentrecord.EnvironmentID]tacvarsenvironmentrecord.ValueItem)
+					s.items[i].ValueItems = &values
+				}
+
+				for _, environmentID := range addedEnvironmentIDs {
+					id := tacvarsenvironmentrecord.EnvironmentID(environmentID)
+
+					valueItem, exists := (*fetchedItem.ValueItems)[id]
+					if !exists {
+						continue
+					}
+
+					(*s.items[i].ValueItems)[id] = valueItem
+				}
+
+				break
+			}
+		}
+	}
+
+	s.selectedEnvIDs = newSelected
+	s.dirty = wasDirty
+	s.showVariables()
+	s.dirty = wasDirty
+
+	return nil
 }
 
 func (s *Screen) requestBack() {
