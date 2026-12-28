@@ -180,8 +180,6 @@ func (s *Screen) saveChanges() {
 		return
 	}
 
-	// debug.LogJSON("items before save", updated)
-
 	if s.service == nil {
 		dialog.ShowError(
 			fmt.Errorf("environment record service is not configured"),
@@ -190,19 +188,19 @@ func (s *Screen) saveChanges() {
 		return
 	}
 
-	if err := s.service.Save(
+	needSync, err := s.service.Save(
 		s.selectedServiceData.ID,
 		s.selectedEnvIDs,
 		&updated,
-	); err != nil {
+	)
+	if err != nil {
 		dialog.ShowError(err, s.window)
 		return
 	}
 
 	s.items = normalizeItems(updated)
 	s.dirty = false
-
-	// debug.LogJSON("items after save", s.items)
+	s.needSync = needSync
 
 	s.rows = nil
 	s.selectedRows = make(map[*variableRow]bool)
