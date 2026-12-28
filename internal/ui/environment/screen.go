@@ -621,10 +621,8 @@ func (s *Screen) environmentRefreshButton() fyne.CanvasObject {
 		action,
 	)
 
-	button.Importance = widget.LowImportance
-
-	if s.isRemote && s.needSync {
-		button.Importance = widget.HighImportance
+	if s.isRemote && !s.needSync {
+		button.Disable()
 	}
 
 	return button
