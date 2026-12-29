@@ -150,7 +150,7 @@ func New(
 
 			dialog.ShowConfirm(
 				"Restart Required",
-				"Changing the hostname or port requires restarting tacpassd for the changes to take effect.\n\nSave these changes?",
+				"Changing the hostname or port requires restarting tacenva-daemon for the changes to take effect.\n\nSave these changes?",
 				func(confirmed bool) {
 					if !confirmed {
 						return
@@ -174,7 +174,7 @@ func New(
 
 							dialog.ShowInformation(
 								"Restart Required",
-								"Network settings saved successfully.\n\nRestart tacpassd for the changes to take effect.",
+								"Network settings saved successfully.\n\nRestart tacenva-daemon for the changes to take effect.",
 								window,
 							)
 						},

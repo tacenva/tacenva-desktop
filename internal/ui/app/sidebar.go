@@ -14,6 +14,7 @@ type menuItem string
 
 const (
 	menuVault         menuItem = "vault"
+	menuService       menuItem = "service"
 	menuBackup        menuItem = "backup"
 	menuAccessControl menuItem = "access_control"
 )
@@ -138,10 +139,16 @@ func (item *navItem) refreshBackground() {
 
 func newSidebar(
 	vaultMenu func(),
+	serviceMenu func(),
 	backupMenu func(),
 	accessControlMenu func(),
 	onAccessControlDisabled func(),
-) (fyne.CanvasObject, *navItem, *navItem) {
+) (
+	fyne.CanvasObject,
+	*navItem,
+	*navItem,
+	*navItem,
+) {
 	logo := widget.NewLabelWithStyle(
 		"Menu",
 		fyne.TextAlignLeading,
@@ -153,6 +160,7 @@ func newSidebar(
 	var selectedItem *navItem
 
 	var vault *navItem
+	var service *navItem
 	var backup *navItem
 	var accessControl *navItem
 
@@ -166,6 +174,8 @@ func newSidebar(
 		switch item.menu {
 		case menuVault:
 			onSelect = vaultMenu
+		case menuService:
+			onSelect = serviceMenu
 		case menuBackup:
 			onSelect = backupMenu
 		case menuAccessControl:
@@ -198,6 +208,16 @@ func newSidebar(
 		},
 	)
 
+	service = newNavItem(
+		menuService,
+		"Env Variable Vault",
+		theme.FileTextIcon(),
+		false,
+		func() {
+			selectItem(service)
+		},
+	)
+
 	backup = newNavItem(
 		menuBackup,
 		"Backup",
@@ -222,6 +242,7 @@ func newSidebar(
 
 	menu := container.NewVBox(
 		vault,
+		service,
 		accessControl,
 		backup,
 	)
@@ -242,5 +263,5 @@ func newSidebar(
 	// Vault is the default menu.
 	selectItem(vault)
 
-	return container.NewPadded(content), backup, accessControl
+	return container.NewPadded(content), service, backup, accessControl
 }

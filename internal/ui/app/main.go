@@ -15,22 +15,26 @@ import (
 
 	"github.com/tacenva/tacenva-desktop/internal/ui/accesscontrol"
 	backupUI "github.com/tacenva/tacenva-desktop/internal/ui/backup"
+	serviceUI "github.com/tacenva/tacenva-desktop/internal/ui/service"
 	"github.com/tacenva/tacenva-desktop/internal/ui/vault"
 	"github.com/tacenva/tacenva-services/app"
 	"github.com/tacenva/tacenva-services/app/health"
 	"github.com/tacenva/tacenva-services/app/sourceoftruth"
-	coreApp "github.com/tacenva/tacpass-core/app"
+	tacpassapp "github.com/tacenva/tacpass-core/app"
+	tacvarsapp "github.com/tacenva/tacvars-core/app"
 )
 
 type Screen struct {
 	Content fyne.CanvasObject
 
 	vaultScreen         *vault.Screen
+	serviceScreen       *serviceUI.Screen
 	backupScreen        *backupUI.Screen
 	accessControlScreen *accesscontrol.Screen
 
 	statusCircle      *canvas.Circle
 	statusLabel       *widget.Label
+	serviceItem       *navItem
 	backupItem        *navItem
 	accessControlItem *navItem
 
@@ -44,8 +48,9 @@ func New(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
-	masterKey string,
-	coreService *coreApp.Services,
+	masterKey *string,
+	coreService *tacpassapp.Services,
+	tacvarsCoreService *tacvarsapp.Services,
 	sotService *sourceoftruth.Service,
 	onBack func(),
 ) *Screen {
@@ -74,6 +79,14 @@ func New(
 		masterKey,
 		coreService,
 		sotService,
+	)
+
+	serviceScreen := serviceUI.New(
+		window,
+		appDeps,
+		context,
+		masterKey,
+		tacvarsCoreService,
 	)
 
 	backupScreen := backupUI.New(
@@ -160,6 +173,13 @@ func New(
 		mainContent.Refresh()
 	}
 
+	showService := func() {
+		mainContent.Objects = []fyne.CanvasObject{
+			serviceScreen.Content,
+		}
+		mainContent.Refresh()
+	}
+
 	showBackup := func() {
 		backupScreen.Build()
 
@@ -192,12 +212,14 @@ func New(
 	}
 
 	var sidebar fyne.CanvasObject
+	var serviceItem *navItem
 	var backupItem *navItem
 	var accessControlItem *navItem
 
 	if isAdmin {
-		sidebar, backupItem, accessControlItem = newSidebar(
+		sidebar, serviceItem, backupItem, accessControlItem = newSidebar(
 			showVault,
+			showService,
 			showBackup,
 			showAccessControl,
 			func() {
@@ -210,8 +232,9 @@ func New(
 			},
 		)
 	} else {
-		sidebar, backupItem, accessControlItem = newSidebar(
+		sidebar, serviceItem, backupItem, accessControlItem = newSidebar(
 			showVault,
+			showService,
 			showBackup,
 			nil,
 			nil,
@@ -251,11 +274,13 @@ func New(
 	screen = &Screen{
 		Content:             content,
 		vaultScreen:         vaultScreen,
+		serviceScreen:       serviceScreen,
 		backupScreen:        backupScreen,
 		accessControlScreen: acScreen,
 
 		statusCircle:      statusCircle,
 		statusLabel:       statusLabel,
+		serviceItem:       serviceItem,
 		backupItem:        backupItem,
 		accessControlItem: accessControlItem,
 

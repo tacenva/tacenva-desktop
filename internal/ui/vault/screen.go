@@ -30,7 +30,7 @@ func New(
 	window fyne.Window,
 	appDeps *app.Deps,
 	context *app.Context,
-	masterKey string,
+	masterKey *string,
 	coreService *coreApp.Services,
 	sotService *sourceoftruth.Service,
 ) *Screen {
@@ -258,7 +258,9 @@ func New(
 								runOperation(
 									"Force Resyncing Vaults...",
 									func() error {
-										return vaultService.ForceResync()
+										return vaultService.ForceResync(
+											masterKey,
+										)
 									},
 									func() {
 										dialog.ShowInformation(
