@@ -258,7 +258,9 @@ func New(
 								runOperation(
 									"Force Resyncing Vaults...",
 									func() error {
-										return vaultService.ForceResync()
+										return vaultService.ForceResync(
+											masterKey,
+										)
 									},
 									func() {
 										dialog.ShowInformation(
