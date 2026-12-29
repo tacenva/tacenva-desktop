@@ -15,10 +15,6 @@ import (
 )
 
 func (s *Screen) markDirty() {
-	if !s.isWriter {
-		return
-	}
-
 	s.dirty = s.hasChanges()
 
 	if s.saveButton == nil {
@@ -33,10 +29,6 @@ func (s *Screen) markDirty() {
 }
 
 func (s *Screen) hasChanges() bool {
-	if !s.isWriter {
-		return false
-	}
-
 	current := s.collectItems()
 	changed := !equalItems(current, s.items)
 

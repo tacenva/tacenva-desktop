@@ -16,6 +16,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/tacenva/tacenva-core/util/credential"
+	"github.com/tacenva/tacenva-services/app/environmentrecord"
 	tacvarsenvironmentrecord "github.com/tacenva/tacvars-core/environmentrecord"
 )
 
@@ -102,6 +103,11 @@ func (s *Screen) ensureVisibleEnvironmentEntries() {
 
 			if !row.isNew {
 				entry.SetText(s.secretValue(row.item, id))
+			}
+
+			if !s.isWriter &&
+				id != string(environmentrecord.LocalEnvironmentID) {
+				entry.Disable()
 			}
 
 			entry.OnChanged = func(string) {
@@ -234,6 +240,10 @@ func (s *Screen) newRow(
 
 	row.keyEntry.SetPlaceHolder("Variable name")
 
+	if !s.isWriter {
+		row.keyEntry.Disable()
+	}
+
 	for _, id := range s.visibleEnvironmentIDs() {
 		environmentID := id
 		entry := widget.NewEntry()
@@ -241,6 +251,11 @@ func (s *Screen) newRow(
 
 		if !isNew {
 			entry.SetText(s.secretValue(row.item, environmentID))
+		}
+
+		if !s.isWriter &&
+			environmentID != string(environmentrecord.LocalEnvironmentID) {
+			entry.Disable()
 		}
 
 		row.valueEntry[environmentID] = entry
@@ -265,81 +280,127 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 	environmentIDs := s.visibleEnvironmentIDs()
 
 	fields := make([]fyne.CanvasObject, 0, len(environmentIDs)+1)
-	fields = append(fields, row.keyEntry)
 
+	// Variable column.
+	var keyField fyne.CanvasObject
+
+	if s.isWriter {
+		keyField = row.keyEntry
+	} else {
+		key := ""
+
+		if row.item.Object != nil {
+			key = row.item.Object.Name
+		}
+
+		label := widget.NewLabel(key)
+		label.Wrapping = fyne.TextWrapOff
+		label.Truncation = fyne.TextTruncateEllipsis
+		keyField = label
+	}
+
+	fields = append(fields, keyField)
+
+	// Environment columns.
 	for _, id := range environmentIDs {
 		environmentID := id
+		entry := row.valueEntry[environmentID]
 
-		var expired bool
+		var valueField fyne.CanvasObject
 
-		if row.item.ValueItems != nil {
-			if valueItem, exists := (*row.item.ValueItems)[environmentID]; exists {
-				period := valueItem.Object.RenewalPeriod
-				lastRenewed := valueItem.Object.LastRenewedAt
+		isLocal := environmentID == string(environmentrecord.LocalEnvironmentID)
+		canManage := s.isWriter || isLocal
 
-				expired = period > 0 &&
-					!lastRenewed.IsZero() &&
-					time.Now().After(lastRenewed.Add(period))
-			}
-		}
+		if !s.isWriter && !isLocal {
+			value := ""
 
-		var settingsButton *widget.Button
-
-		if s.isWriter {
-			settingsIcon := theme.SettingsIcon()
-			if expired {
-				settingsIcon = theme.WarningIcon()
+			if entry != nil {
+				value = entry.Text
 			}
 
-			settingsButton = widget.NewButtonWithIcon(
-				"",
-				settingsIcon,
-				func() {
-					settingsMenu := fyne.NewMenu("",
-						fyne.NewMenuItem("Generate Random Value", func() {
-							s.generateRandomValue(row, environmentID)
-						}),
-						fyne.NewMenuItem("Generate with Options...", func() {
-							s.showGenerateDialog(row, environmentID)
-						}),
-						fyne.NewMenuItemSeparator(),
-						fyne.NewMenuItem("Renewal Settings", func() {
-							s.showRenewalDialog(row, environmentID)
-						}),
-					)
-
-					popup := widget.NewPopUpMenu(
-						settingsMenu,
-						s.window.Canvas(),
-					)
-
-					position := fyne.CurrentApp().Driver().AbsolutePositionForObject(
-						settingsButton,
-					)
-
-					popup.ShowAtPosition(position)
-				},
-			)
-
-			if expired {
-				settingsButton.Importance = widget.HighImportance
+			if strings.TrimSpace(value) == "" {
+				emptyLabel := widget.NewRichTextFromMarkdown("*Empty*")
+				emptyLabel.Wrapping = fyne.TextWrapOff
+				valueField = emptyLabel
 			} else {
-				settingsButton.Importance = widget.LowImportance
+				valueLabel := widget.NewLabel(value)
+				valueLabel.Wrapping = fyne.TextWrapOff
+				valueLabel.Truncation = fyne.TextTruncateEllipsis
+				valueField = valueLabel
 			}
+		} else {
+			valueField = entry
 
-			settingsButton.Resize(fyne.NewSize(28, 28))
-		}
+			if canManage && entry != nil {
+				var expired bool
 
-		valueField := fyne.CanvasObject(row.valueEntry[environmentID])
+				if row.item.ValueItems != nil {
+					if valueItem, exists := (*row.item.ValueItems)[environmentID]; exists {
+						if valueItem.Object != nil {
+							period := valueItem.Object.RenewalPeriod
+							lastRenewed := valueItem.Object.LastRenewedAt
 
-		if settingsButton != nil {
-			valueField = container.NewBorder(
-				nil,
-				nil,
-				nil,
-				settingsButton,
-				row.valueEntry[environmentID],
-			)
+							expired = period > 0 &&
+								!lastRenewed.IsZero() &&
+								time.Now().After(lastRenewed.Add(period))
+						}
+					}
+				}
+
+				settingsIcon := theme.SettingsIcon()
+
+				if expired {
+					settingsIcon = theme.WarningIcon()
+				}
+
+				var settingsButton *widget.Button
+
+				settingsButton = widget.NewButtonWithIcon(
+					"",
+					settingsIcon,
+					func() {
+						settingsMenu := fyne.NewMenu("",
+							fyne.NewMenuItem("Generate Random Value", func() {
+								s.generateRandomValue(row, environmentID)
+							}),
+							fyne.NewMenuItem("Generate with Options...", func() {
+								s.showGenerateDialog(row, environmentID)
+							}),
+							fyne.NewMenuItemSeparator(),
+							fyne.NewMenuItem("Renewal Settings", func() {
+								s.showRenewalDialog(row, environmentID)
+							}),
+						)
+
+						popup := widget.NewPopUpMenu(
+							settingsMenu,
+							s.window.Canvas(),
+						)
+
+						position := fyne.CurrentApp().Driver().AbsolutePositionForObject(
+							settingsButton,
+						)
+
+						popup.ShowAtPosition(position)
+					},
+				)
+
+				if expired {
+					settingsButton.Importance = widget.HighImportance
+				} else {
+					settingsButton.Importance = widget.LowImportance
+				}
+
+				settingsButton.Resize(fyne.NewSize(28, 28))
+
+				valueField = container.NewBorder(
+					nil,
+					nil,
+					nil,
+					settingsButton,
+					entry,
+				)
+			}
 		}
 
 		fields = append(fields, valueField)
@@ -359,10 +420,7 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 
 	selection.SetChecked(s.selectedRows[row])
 
-	selectionColumn := container.NewGridWrap(
-		fyne.NewSize(selectButtonWidth, 32),
-		container.NewCenter(selection),
-	)
+	selectionColumn := container.NewCenter(selection)
 
 	if row.isNew {
 		selection.Disable()
@@ -394,12 +452,7 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 			)
 		}
 
-		dragColumn := container.NewGridWrap(
-			fyne.NewSize(dragHandleWidth, 32),
-			container.NewCenter(dragHandle),
-		)
-
-		rowLeft = append(rowLeft, dragColumn)
+		rowLeft = append(rowLeft, dragHandle)
 	}
 
 	background := canvas.NewRectangle(color.NRGBA{})
@@ -420,7 +473,13 @@ func (s *Screen) renderRow(row *variableRow) fyne.CanvasObject {
 		),
 	)
 
-	return container.NewBorder(indicator, nil, nil, nil, rowContent)
+	return container.NewBorder(
+		indicator,
+		nil,
+		nil,
+		nil,
+		rowContent,
+	)
 }
 
 const defaultRandomTokenSize uint = 32
@@ -585,7 +644,7 @@ func (s *Screen) applyGeneratedValue(
 }
 
 func (s *Screen) promoteEmptyRow(row *variableRow) {
-	if !row.isNew {
+	if !s.isWriter || !row.isNew {
 		return
 	}
 

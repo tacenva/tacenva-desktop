@@ -507,6 +507,48 @@ func (s *Screen) requestBack() {
 	)
 }
 
+func (s *Screen) showLocalOnlyInformation() {
+	title := widget.NewLabelWithStyle(
+		"Shared Environments",
+		fyne.TextAlignLeading,
+		fyne.TextStyle{Bold: true},
+	)
+
+	sharedDescription := widget.NewLabel(
+		"Changes made by users with write access can be applied to all users who have access to this service.",
+	)
+	sharedDescription.Wrapping = fyne.TextWrapWord
+
+	localTitle := widget.NewLabelWithStyle(
+		"Local Environment",
+		fyne.TextAlignLeading,
+		fyne.TextStyle{Bold: true},
+	)
+
+	localDescription := widget.NewLabel(
+		"Changes are only stored on this device, regardless of your access level. They are never shared with other users or environments.",
+	)
+	localDescription.Wrapping = fyne.TextWrapWord
+
+	content := container.NewVBox(
+		title,
+		sharedDescription,
+		widget.NewSeparator(),
+		localTitle,
+		localDescription,
+	)
+
+	d := dialog.NewCustom(
+		"Environment Information",
+		"Close",
+		container.NewPadded(content),
+		s.window,
+	)
+
+	d.Resize(fyne.NewSize(440, 240))
+	d.Show()
+}
+
 func (s *Screen) showVariables() {
 	backButton := widget.NewButtonWithIcon(
 		"",
@@ -522,17 +564,20 @@ func (s *Screen) showVariables() {
 
 	var headerRight fyne.CanvasObject
 
-	if s.isWriter {
-		headerRight = widget.NewButton(
-			"Show Environments",
-			s.showEnvironmentPicker,
-		)
-	}
+	headerRight = widget.NewButton(
+		"Show Environments",
+		s.showEnvironmentPicker,
+	)
+
+	headerLeft := container.NewHBox(
+		backButton,
+		title,
+	)
 
 	header := container.NewBorder(
 		nil,
 		nil,
-		container.NewHBox(backButton, title),
+		headerLeft,
 		headerRight,
 	)
 
@@ -562,26 +607,26 @@ func (s *Screen) showVariables() {
 
 	s.selectionActions = container.NewHBox()
 
-	var envFileButton fyne.CanvasObject
+	searchActions := []fyne.CanvasObject{
+		s.environmentRefreshButton(),
+	}
 
 	if s.isWriter {
-		button := widget.NewButtonWithIcon(
+		envFileButton := widget.NewButtonWithIcon(
 			"Env File",
 			theme.FileIcon(),
 			s.showEnvActions,
 		)
-		button.Importance = widget.LowImportance
-		envFileButton = button
+		envFileButton.Importance = widget.LowImportance
+
+		searchActions = append(searchActions, envFileButton)
 	}
 
 	searchRow := container.NewBorder(
 		nil,
 		nil,
 		searchButton,
-		container.NewHBox(
-			s.environmentRefreshButton(),
-			envFileButton,
-		),
+		container.NewHBox(searchActions...),
 		s.searchEntry,
 	)
 
@@ -596,18 +641,28 @@ func (s *Screen) showVariables() {
 
 	s.saveButton = nil
 
-	var footer fyne.CanvasObject
+	s.saveButton = widget.NewButton(
+		"Save Changes",
+		s.saveChanges,
+	)
+	s.saveButton.Importance = widget.HighImportance
+	s.updateSaveButton()
 
-	if s.isWriter {
-		s.saveButton = widget.NewButton("Save Changes", s.saveChanges)
-		s.saveButton.Importance = widget.HighImportance
-		s.updateSaveButton()
+	informationButton := widget.NewButtonWithIcon(
+		"",
+		theme.InfoIcon(),
+		s.showLocalOnlyInformation,
+	)
+	informationButton.Importance = widget.LowImportance
 
-		footer = container.NewHBox(
+	footerContent := container.NewVBox(
+		widget.NewSeparator(),
+		container.NewHBox(
 			layout.NewSpacer(),
+			informationButton,
 			s.saveButton,
-		)
-	}
+		),
+	)
 
 	body := container.NewBorder(
 		container.NewVBox(
@@ -615,18 +670,22 @@ func (s *Screen) showVariables() {
 			toolbar,
 			widget.NewSeparator(),
 		),
-		container.NewVBox(
-			widget.NewSeparator(),
-			footer,
-		),
+		footerContent,
 		nil,
 		nil,
 		container.NewVScroll(s.table),
 	)
 
 	s.content.Objects = []fyne.CanvasObject{
-		container.NewBorder(header, nil, nil, nil, body),
+		container.NewBorder(
+			header,
+			nil,
+			nil,
+			nil,
+			body,
+		),
 	}
+
 	s.content.Refresh()
 }
 
@@ -787,6 +846,10 @@ func (s *Screen) initializeRows() {
 
 	for _, item := range items {
 		s.rows = append(s.rows, s.newRow(item, false))
+	}
+
+	if !s.isWriter {
+		return
 	}
 
 	s.rows = append(

@@ -10,6 +10,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/tacenva/tacenva-core/entity"
+	"github.com/tacenva/tacenva-services/app/environmentrecord"
 )
 
 func (s *Screen) selectedVariableCount() int {
@@ -41,20 +42,24 @@ func (s *Screen) updateSelectionActions() {
 			theme.ContentCopyIcon(),
 			s.showCopyDialog,
 		)
-		copyButton.Importance = widget.LowImportance
 
-		deleteButton := widget.NewButtonWithIcon(
-			"Delete",
-			theme.DeleteIcon(),
-			s.confirmDeleteSelected,
-		)
-		deleteButton.Importance = widget.DangerImportance
+		if s.isWriter {
+			copyButton.Importance = widget.LowImportance
+			deleteButton := widget.NewButtonWithIcon(
+				"Delete",
+				theme.DeleteIcon(),
+				s.confirmDeleteSelected,
+			)
+			deleteButton.Importance = widget.DangerImportance
+
+			s.selectionActions.Add(deleteButton)
+		}
 
 		s.selectionActions.Add(copyButton)
-		s.selectionActions.Add(deleteButton)
 		s.selectionActions.Add(widget.NewLabel(
 			fmt.Sprintf("%d item(s) selected", count),
 		))
+
 	}
 
 	s.selectionActions.Refresh()
@@ -188,13 +193,29 @@ func (s *Screen) showCopyDialog() {
 		}
 	})
 
-	targetSelect := widget.NewSelect(options, func(value string) {
-		if id, ok := environmentIDs[value]; ok {
+	sourceSelect.SetSelected(s.environmentName(sourceID))
+
+	targetOptions := options
+	targetEnvironmentIDs := environmentIDs
+
+	if !s.isWriter {
+		localID := string(environmentrecord.LocalEnvironmentID)
+		localName := s.environmentName(localID)
+
+		targetOptions = []string{localName}
+		targetEnvironmentIDs = map[string]string{
+			localName: localID,
+		}
+
+		targetID = localID
+	}
+
+	targetSelect := widget.NewSelect(targetOptions, func(value string) {
+		if id, ok := targetEnvironmentIDs[value]; ok {
 			targetID = id
 		}
 	})
 
-	sourceSelect.SetSelected(s.environmentName(sourceID))
 	targetSelect.SetSelected(s.environmentName(targetID))
 
 	form := container.NewVBox(
@@ -235,6 +256,12 @@ func (s *Screen) showCopyDialog() {
 }
 
 func (s *Screen) confirmCopySelected(sourceID, targetID string) {
+	localID := string(environmentrecord.LocalEnvironmentID)
+
+	if !s.isWriter && targetID != localID {
+		return
+	}
+
 	if sourceID == targetID {
 		return
 	}
@@ -262,7 +289,13 @@ func (s *Screen) confirmCopySelected(sourceID, targetID string) {
 }
 
 func (s *Screen) copySelectedValues(sourceID, targetID string) {
+	localID := string(environmentrecord.LocalEnvironmentID)
+
 	if sourceID == targetID {
+		return
+	}
+
+	if !s.isWriter && targetID != localID {
 		return
 	}
 
