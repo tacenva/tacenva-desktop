@@ -6,10 +6,10 @@ require (
 	fyne.io/fyne/v2 v2.8.5
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/tacenva/database v1.0.2
-	github.com/tacenva/tacenva-core v1.0.0-alpha.8
-	github.com/tacenva/tacenva-services v1.0.0-alpha.21
-	github.com/tacenva/tacpass-core v1.0.0-alpha.11
-	github.com/tacenva/tacvars-core v1.0.0-alpha.2
+	github.com/tacenva/tacenva-core v1.1.1
+	github.com/tacenva/tacenva-services v1.1.0
+	github.com/tacenva/tacpass-core v1.1.1
+	github.com/tacenva/tacvars-core v1.0.1
 )
 
 require (
