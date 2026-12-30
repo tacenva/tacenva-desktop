@@ -81,8 +81,8 @@ github.com/tacenva/database v1.0.2 h1:qkfSXzTSXEUEUv5N1ijuECN7l1ZeQBLrveMRuI6l/L
 github.com/tacenva/database v1.0.2/go.mod h1:UPFLkwRDCP0m3pad2TpMZeJqk1F7bW0EQc1JUn3lOGs=
 github.com/tacenva/tacenva-core v1.1.1 h1:dTgq8Ap/v0aC6ANlvYlsfNNu7zmu1kXQZgyrAPDwCQc=
 github.com/tacenva/tacenva-core v1.1.1/go.mod h1:QtkMhCXUbbrAnlSELRREzJsXjEpikd6HqdPrZUyiO4E=
-github.com/tacenva/tacenva-services v1.1.0 h1:x/peWWNTsHUoltyG2ANEfCveiIfiwur4p2xwRX1CW8k=
-github.com/tacenva/tacenva-services v1.1.0/go.mod h1:qtAXkNO0LFS0DlOeSZRCapo/AIK5YvvS4oGdYMmA1rA=
+github.com/tacenva/tacenva-services v1.1.1 h1:Uf8LOq9l4LsfCJyS4m/qKxuUvzrkjiWDbhwewWXH0Yc=
+github.com/tacenva/tacenva-services v1.1.1/go.mod h1:qtAXkNO0LFS0DlOeSZRCapo/AIK5YvvS4oGdYMmA1rA=
 github.com/tacenva/tacpass-core v1.1.1 h1:3zK+mW4i/PpblaclCZAB0FAhdS1s25EQihs/IfkHU2s=
 github.com/tacenva/tacpass-core v1.1.1/go.mod h1:EARBbYHglo+XDmM/dK9XyOLqFgMabIPBcqrS+dV+C8I=
 github.com/tacenva/tacvars-core v1.0.1 h1:dzTIacijgRLytFLkuYGz2TpbeaQLQ2zJRa8+8SxEP7g=
