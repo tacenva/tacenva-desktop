@@ -214,8 +214,9 @@ func New(
 		}
 
 		if nodeContext.IsRemote {
-			appDeps.Client.SetToken(
+			appDeps.Client.SetConfig(
 				nodeContext.SelectedSot.Auth.Token,
+				"v2",
 			)
 
 			// Discover the endpoint before connecting.
@@ -442,7 +443,7 @@ func New(
 						// Clear the previous endpoint mapping when the address changes.
 						if oldAddress != updatedSot.Address {
 							appDeps.Client.ClearTLS(oldAddress)
-							appDeps.Client.ClearToken()
+							appDeps.Client.ClearConfig()
 						}
 
 						discoverServer(updatedSot.Address)
@@ -468,7 +469,7 @@ func New(
 						}
 
 						appDeps.Client.ClearTLS(selected.Address)
-						appDeps.Client.ClearToken()
+						appDeps.Client.ClearConfig()
 						reload()
 					},
 				)
@@ -719,7 +720,7 @@ func New(
 					fyne.Do(func() {
 						window.SetContent(content)
 
-						appDeps.Client.ClearToken()
+						appDeps.Client.ClearConfig()
 						appDeps.Client.ClearTLS(selectedSot.Address)
 
 						reload()
@@ -736,7 +737,7 @@ func New(
 				loading.Stop()
 
 				if err != nil {
-					appDeps.Client.ClearToken()
+					appDeps.Client.ClearConfig()
 					appDeps.Client.ClearTLS(selectedSot.Address)
 
 					window.SetContent(previousContent)
