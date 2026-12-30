@@ -81,21 +81,6 @@ func New(
 		sotService,
 	)
 
-	serviceScreen := serviceUI.New(
-		window,
-		appDeps,
-		context,
-		masterKey,
-		tacvarsCoreService,
-	)
-
-	backupScreen := backupUI.New(
-		window,
-		appDeps,
-		context,
-		coreService.Backup,
-	)
-
 	isAdmin := context.SelectedSot.Auth.Level.AllowsAdmin()
 
 	var screen *Screen
@@ -174,17 +159,36 @@ func New(
 	}
 
 	showService := func() {
+		if screen.serviceScreen == nil {
+			screen.serviceScreen = serviceUI.New(
+				window,
+				appDeps,
+				context,
+				masterKey,
+				tacvarsCoreService,
+			)
+		}
+
 		mainContent.Objects = []fyne.CanvasObject{
-			serviceScreen.Content,
+			screen.serviceScreen.Content,
 		}
 		mainContent.Refresh()
 	}
 
 	showBackup := func() {
-		backupScreen.Build()
+		if screen.backupScreen == nil {
+			screen.backupScreen = backupUI.New(
+				window,
+				appDeps,
+				context,
+				coreService.Backup,
+			)
+
+			screen.backupScreen.Build()
+		}
 
 		mainContent.Objects = []fyne.CanvasObject{
-			backupScreen.Content,
+			screen.backupScreen.Content,
 		}
 		mainContent.Refresh()
 	}
@@ -274,8 +278,8 @@ func New(
 	screen = &Screen{
 		Content:             content,
 		vaultScreen:         vaultScreen,
-		serviceScreen:       serviceScreen,
-		backupScreen:        backupScreen,
+		serviceScreen:       nil,
+		backupScreen:        nil,
 		accessControlScreen: acScreen,
 
 		statusCircle:      statusCircle,
